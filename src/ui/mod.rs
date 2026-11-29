@@ -252,10 +252,33 @@ enum HotkeyRecordTarget {
     MacroStep(RemappableButton),
 }
 
+const CONNECT_NOTIFY_BATTERY_WAIT: Duration = Duration::from_secs(3);
+
 #[derive(Debug, Clone, Copy)]
 struct KnownSessionInfo {
     is_edge: bool,
     transport: Transport,
+    first_seen: Instant,
+    connect_notified: bool,
+}
+
+fn format_connected_notification_body(
+    transport: Transport,
+    battery_percent: u8,
+    battery_status: BatteryStatus,
+) -> String {
+    let tr = match transport {
+        Transport::Usb => "USB",
+        Transport::Bluetooth => "Bluetooth",
+    };
+    let pct = battery_percent.min(100);
+    match battery_status {
+        BatteryStatus::Discharging => format!("{tr} · Battery {pct}%"),
+        BatteryStatus::Charging => format!("{tr} · Battery {pct}% (Charging)"),
+        BatteryStatus::Full => format!("{tr} · Battery 100% (Full)"),
+        BatteryStatus::TempOrVoltageError => format!("{tr} · Battery error"),
+        BatteryStatus::Unknown => tr.to_owned(),
+    }
 }
 
 pub struct DsMasterView {
@@ -559,6 +582,7 @@ impl DsMasterView {
 
     fn seed_known_sessions(&mut self) {
         self.known_sessions.clear();
+        let now = Instant::now();
         for snap in &self.snapshots {
             if snap.session_id != 0 {
                 self.known_sessions.insert(
@@ -566,6 +590,8 @@ impl DsMasterView {
                     KnownSessionInfo {
                         is_edge: snap.is_edge,
                         transport: snap.transport,
+                        first_seen: now,
+                        connect_notified: true,
                     },
                 );
             }
@@ -580,36 +606,39 @@ impl DsMasterView {
             }
         }
 
+        let now = Instant::now();
         let notify_all = self.config.notifications_enabled;
         let notify_conn = notify_all && self.config.notify_connect_disconnect;
         let notify_low = notify_all && self.config.notify_low_battery;
 
-        // Detect newly connected controllers.
+        // Detect newly connected controllers. Wait briefly for the first battery
+        // reading from the HID input loop before firing the connect notification.
         for (&sid, snap) in &current {
-            if !self.known_sessions.contains_key(&sid) {
-                self.known_sessions.insert(
-                    sid,
-                    KnownSessionInfo {
-                        is_edge: snap.is_edge,
-                        transport: snap.transport,
-                    },
-                );
-                if notify_conn {
+            let info = self.known_sessions.entry(sid).or_insert(KnownSessionInfo {
+                is_edge: snap.is_edge,
+                transport: snap.transport,
+                first_seen: now,
+                connect_notified: !notify_conn,
+            });
+            if !info.connect_notified {
+                if !notify_conn {
+                    info.connect_notified = true;
+                } else if snap.battery_status != BatteryStatus::Unknown
+                    || now.saturating_duration_since(info.first_seen)
+                        >= CONNECT_NOTIFY_BATTERY_WAIT
+                {
+                    info.connect_notified = true;
                     if let Some(tray) = &self.tray {
                         let model = if snap.is_edge {
                             "DualSense Edge"
                         } else {
                             "DualSense"
                         };
-                        let tr = match snap.transport {
-                            Transport::Usb => "USB",
-                            Transport::Bluetooth => "Bluetooth",
-                        };
-                        let body = if snap.battery_status != BatteryStatus::Unknown {
-                            format!("{tr} · Battery {}%", snap.battery_percent)
-                        } else {
-                            tr.to_owned()
-                        };
+                        let body = format_connected_notification_body(
+                            snap.transport,
+                            snap.battery_percent,
+                            snap.battery_status,
+                        );
                         tray.show_notification(format!("{model} Connected"), body, false);
                     }
                 }
@@ -626,7 +655,7 @@ impl DsMasterView {
         for (sid, info) in removed {
             self.known_sessions.remove(&sid);
             self.low_battery_notified.remove(&sid);
-            if notify_conn {
+            if notify_conn && info.connect_notified {
                 if let Some(tray) = &self.tray {
                     let model = if info.is_edge {
                         "DualSense Edge"
@@ -2940,28 +2969,6 @@ impl DsMasterView {
                     .pt_3()
                     .border_t_1()
                     .border_color(color(BORDER))
-                    .child(
-                        div()
-                            .h(px(28.0))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(color(TEXT_SECONDARY))
-                                    .child("Rumble feedback"),
-                            )
-                            .child(
-                                toggle_switch("qs-rumble", profile.enable_rumble).on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        let st = this.config.active_settings_mut();
-                                        st.enable_rumble = !st.enable_rumble;
-                                        this.commit_config(cx);
-                                    }),
-                                ),
-                            ),
-                    )
                     .child(
                         div()
                             .h(px(28.0))
@@ -7820,5 +7827,34 @@ impl Render for DsMasterView {
             )
             .child(titlebar)
             .child(workspace_row)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connected_notification_body_includes_battery_status() {
+        assert_eq!(
+            format_connected_notification_body(Transport::Bluetooth, 85, BatteryStatus::Discharging),
+            "Bluetooth · Battery 85%"
+        );
+        assert_eq!(
+            format_connected_notification_body(Transport::Usb, 65, BatteryStatus::Charging),
+            "USB · Battery 65% (Charging)"
+        );
+        assert_eq!(
+            format_connected_notification_body(Transport::Usb, 100, BatteryStatus::Full),
+            "USB · Battery 100% (Full)"
+        );
+        assert_eq!(
+            format_connected_notification_body(Transport::Bluetooth, 0, BatteryStatus::TempOrVoltageError),
+            "Bluetooth · Battery error"
+        );
+        assert_eq!(
+            format_connected_notification_body(Transport::Bluetooth, 0, BatteryStatus::Unknown),
+            "Bluetooth"
+        );
     }
 }
