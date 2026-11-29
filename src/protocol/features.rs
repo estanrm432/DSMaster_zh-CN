@@ -91,13 +91,16 @@ pub fn build_calibration_feature_05(
 /// Builds a 20-byte USB DualSense Pairing / MAC Address Feature Report (`0x09`).
 ///
 /// Places `virtual_mac` (supplied in standard MSB-first order, e.g. `[0x02, 0x44, 0x53, 0x4D, 0x00, 0x01]`)
-/// into bytes `1..7` in little-endian (reversed) wire order, with remaining bytes zeroed.
+/// into bytes `1..7` in little-endian (reversed) wire order, followed by the standard Bluetooth
+/// Gamepad Class-of-Device bytes (`0x08, 0x25, 0x00`) at `7..10`.
 pub fn build_pairing_feature_09(virtual_mac: [u8; 6]) -> [u8; FEATURE_REPORT_PAIRING_SIZE] {
     let mut out = [0u8; FEATURE_REPORT_PAIRING_SIZE];
     out[0] = FEATURE_REPORT_PAIRING_ID;
     for i in 0..6 {
         out[1 + i] = virtual_mac[5 - i];
     }
+    // Bluetooth Class of Device: Peripheral / Gamepad (0x002508, little-endian).
+    out[7..10].copy_from_slice(&[0x08, 0x25, 0x00]);
     out
 }
 
@@ -157,14 +160,16 @@ pub fn build_firmware_feature_20() -> [u8; FEATURE_REPORT_FIRMWARE_SIZE] {
 
     // fw_type (u16 LE) = 0x0002
     out[20..22].copy_from_slice(&0x0002u16.to_le_bytes());
-    // sw_series (u16 LE) = 0x0000
-    out[22..24].copy_from_slice(&0x0000u16.to_le_bytes());
-    // hw_info (u32 LE) = 0x0000_0414
-    out[24..28].copy_from_slice(&0x0000_0414u32.to_le_bytes());
-    // main_fw_version (u32 LE) = 0x0009_0000
-    out[28..32].copy_from_slice(&0x0009_0000u32.to_le_bytes());
-    // update_version (u16 LE) = 0x0900 (prevents Steam from prompting to update virtual firmware)
-    out[44..46].copy_from_slice(&0x0900u16.to_le_bytes());
+    // sw_series (u16 LE) = 0x0004 (DualSense series)
+    out[22..24].copy_from_slice(&0x0004u16.to_le_bytes());
+    // hw_info (u32 LE) = 0x0000_0313 (byte 1 = 0x03 identifies DualSense)
+    out[24..28].copy_from_slice(&0x0000_0313u32.to_le_bytes());
+    // main_fw_version (u32 LE) = 0x0110_002A
+    out[28..32].copy_from_slice(&0x0110_002Au32.to_le_bytes());
+    // device_info (u32 LE) = 0x0000_0A41
+    out[32..36].copy_from_slice(&0x0000_0A41u32.to_le_bytes());
+    // update_version (u16 LE) = 0x0630
+    out[44..46].copy_from_slice(&0x0630u16.to_le_bytes());
 
     out
 }
@@ -212,7 +217,8 @@ mod tests {
         assert_eq!(rep.len(), 20);
         assert_eq!(rep[0], 0x09);
         assert_eq!(&rep[1..7], &[0x01, 0x00, 0x4D, 0x53, 0x44, 0x02]);
-        assert!(rep[7..].iter().all(|&b| b == 0));
+        assert_eq!(&rep[7..10], &[0x08, 0x25, 0x00]);
+        assert!(rep[10..].iter().all(|&b| b == 0));
     }
 
     #[test]
@@ -223,17 +229,19 @@ mod tests {
         assert_eq!(&rep[1..12], b"Jan 01 2026");
         assert_eq!(&rep[12..20], b"00:00:00");
         assert_eq!(u16::from_le_bytes([rep[20], rep[21]]), 0x0002);
-        assert_eq!(u32::from_le_bytes([rep[24], rep[25], rep[26], rep[27]]), 0x0000_0414);
-        assert_eq!(u32::from_le_bytes([rep[28], rep[29], rep[30], rep[31]]), 0x0009_0000);
-        assert_eq!(u16::from_le_bytes([rep[44], rep[45]]), 0x0900);
+        assert_eq!(u16::from_le_bytes([rep[22], rep[23]]), 0x0004);
+        assert_eq!(u32::from_le_bytes([rep[24], rep[25], rep[26], rep[27]]), 0x0000_0313);
+        assert_eq!(u32::from_le_bytes([rep[28], rep[29], rep[30], rep[31]]), 0x0110_002A);
+        assert_eq!(u32::from_le_bytes([rep[32], rep[33], rep[34], rep[35]]), 0x0000_0A41);
+        assert_eq!(u16::from_le_bytes([rep[44], rep[45]]), 0x0630);
 
         let parsed_fw = parse_firmware_feature_20(&rep).unwrap();
         assert_eq!(&parsed_fw.build_date, b"Jan 01 2026");
         assert_eq!(&parsed_fw.build_time, b"00:00:00");
         assert_eq!(parsed_fw.fw_type, 0x0002);
-        assert_eq!(parsed_fw.hw_info, 0x0000_0414);
-        assert_eq!(parsed_fw.main_fw_version, 0x0009_0000);
-        assert_eq!(parsed_fw.update_version, 0x0900);
+        assert_eq!(parsed_fw.hw_info, 0x0000_0313);
+        assert_eq!(parsed_fw.main_fw_version, 0x0110_002A);
+        assert_eq!(parsed_fw.update_version, 0x0630);
     }
 
     #[test]

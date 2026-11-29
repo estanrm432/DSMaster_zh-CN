@@ -68,7 +68,7 @@ pub fn is_registered_virtual_serial(s: &str) -> bool {
 }
 
 /// Returns `true` if a HID path, serial string, or PnP instance/ancestor ID carries a known
-/// virtual DualSense marker (`DSMASTER-VDS`, `USBIP` / `USBIP2`, or `VHF\`).
+/// virtual DualSense marker (`DSMASTER-VDS`, `USBIP` / `USBIP2`, `VHF\`, or `ROOT\USB\`).
 pub fn is_virtual_dualsense_str(s: &str) -> bool {
     if s.is_empty() {
         return false;
@@ -80,6 +80,7 @@ pub fn is_virtual_dualsense_str(s: &str) -> bool {
         || lower.contains("usbip2")
         || lower.contains("vhf\\")
         || lower.contains("vhf#")
+        || lower.starts_with("root\\usb\\")
 }
 
 /// Returns `true` if `s` matches either a static virtual DualSense marker or a dynamically
@@ -452,6 +453,7 @@ mod tests {
             r"USB\VID_054C&PID_0CE6\DSMASTER-VDS-01",
             r"USBIP\VID_054C&PID_0CE6\0001",
             r"ROOT\USBIP_WIN2\0000",
+            r"ROOT\USB\0002",
             r"USBIP2_UDE\VID_054C&PID_0CE6\0001",
             r"VHF\VID_054C&PID_0CE6\0001",
             r"\\?\hid#vhf#vid_054c&pid_0ce6#0001#{4d1e55b2-f16f-11cf-88cb-001111000030}",

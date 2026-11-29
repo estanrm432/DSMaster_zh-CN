@@ -10,10 +10,15 @@ use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use tracing::{debug, trace, warn};
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::System::Threading::{
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, SetWaitableTimerEx,
+    TIMER_ALL_ACCESS, WaitForSingleObject,
+};
 
 use super::driver::DEFAULT_USBIP_PORT;
 use crate::protocol::constants::{
@@ -49,6 +54,8 @@ pub const USBIP_DIR_IN: u32 = 1;
 /// USB 2.0 Full Speed (12 Mbps, 64-byte interrupt packets).
 pub const USB_SPEED_FULL: u32 = 2;
 
+const EP_ISO_OUT: u32 = 1;
+const EP_ISO_IN: u32 = 2;
 const EP_INTERRUPT_IN: u32 = 4;
 const EP_INTERRUPT_OUT: u32 = 3;
 
@@ -57,6 +64,7 @@ const ERR_ECONNRESET: i32 = -104;
 
 const USBIP_HEADER_SIZE: usize = 48;
 const MAX_OUT_TRANSFER_BYTES: usize = 65_536;
+const MAX_ISO_PACKETS: usize = 128;
 
 /// Configuration for a single virtual DualSense USB device slot.
 #[derive(Debug, Clone)]
@@ -93,20 +101,63 @@ struct InPipeState {
     pending: VecDeque<PendingInUrb>,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct IsoPacketDesc {
+    offset: u32,
+    length: u32,
+    actual_length: u32,
+    status: u32,
+}
+
+impl IsoPacketDesc {
+    fn from_be_bytes(b: &[u8]) -> Self {
+        Self {
+            offset: u32::from_be_bytes([b[0], b[1], b[2], b[3]]),
+            length: u32::from_be_bytes([b[4], b[5], b[6], b[7]]),
+            actual_length: u32::from_be_bytes([b[8], b[9], b[10], b[11]]),
+            status: u32::from_be_bytes([b[12], b[13], b[14], b[15]]),
+        }
+    }
+
+    fn write_be_bytes(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.offset.to_be_bytes());
+        out.extend_from_slice(&self.length.to_be_bytes());
+        out.extend_from_slice(&self.actual_length.to_be_bytes());
+        out.extend_from_slice(&self.status.to_be_bytes());
+    }
+}
+
+struct PendingIsoUrb {
+    seqnum: u32,
+    start_frame: u32,
+    due: Instant,
+    packets: Vec<IsoPacketDesc>,
+}
+
 struct ControlState {
     configuration: u8,
-    alt_setting: u8,
+    alt_settings: [u8; 4],
     idle_rate: u8,
     protocol: u8,
+    spk_mute: bool,
+    spk_vol_q8: i16,
+    mic_mute: bool,
+    mic_vol_q8: i16,
+    sample_rate: u32,
 }
 
 impl Default for ControlState {
     fn default() -> Self {
         Self {
             configuration: 1,
-            alt_setting: 0,
+            alt_settings: [0; 4],
             idle_rate: 0,
             protocol: 1, // Report protocol
+            spk_mute: false,
+            spk_vol_q8: 0,
+            mic_mute: false,
+            mic_vol_q8: 0,
+            sample_rate: 48_000,
         }
     }
 }
@@ -176,6 +227,8 @@ pub struct VirtualDualSenseSlot {
     dev_id: u32,
     config: VirtualDualSenseConfig,
     in_pipe: Mutex<InPipeState>,
+    iso_out_pending: Mutex<VecDeque<PendingIsoUrb>>,
+    iso_in_pending: Mutex<VecDeque<PendingIsoUrb>>,
     feedback: Mutex<Option<ParsedOutputReport>>,
     control: Mutex<ControlState>,
     writer: Mutex<Option<TcpStream>>,
@@ -201,6 +254,8 @@ impl VirtualDualSenseSlot {
                 last_sent_gen: 0,
                 pending: VecDeque::with_capacity(8),
             }),
+            iso_out_pending: Mutex::new(VecDeque::with_capacity(32)),
+            iso_in_pending: Mutex::new(VecDeque::with_capacity(32)),
             feedback: Mutex::new(None),
             control: Mutex::new(ControlState::default()),
             writer: Mutex::new(None),
@@ -267,10 +322,12 @@ impl VirtualDualSenseSlot {
         self.feedback.lock().take()
     }
 
-    /// Actively terminates any imported client socket for this slot and clears pending IN URBs.
+    /// Actively terminates any imported client socket for this slot and clears pending URBs.
     pub fn disconnect_client(&self) {
         self.imported.store(false, Ordering::Release);
         self.in_pipe.lock().pending.clear();
+        self.iso_out_pending.lock().clear();
+        self.iso_in_pending.lock().clear();
         if let Some(stream) = self.writer.lock().take() {
             let _ = stream.shutdown(Shutdown::Both);
         }
@@ -302,7 +359,7 @@ impl VirtualDualSenseSlot {
         out.push(0x00); // bDeviceProtocol
         out.push(1); // bConfigurationValue
         out.push(1); // bNumConfigurations
-        out.push(1); // bNumInterfaces
+        out.push(4); // bNumInterfaces (MI_00..MI_02 UAC 1.0 Audio + MI_03 HID)
     }
 
     fn handle_output_report_payload(&self, report_id_hint: u8, payload: &[u8]) {
@@ -339,7 +396,7 @@ impl VirtualDualSenseSlot {
         let bm_request_type = setup[0];
         let b_request = setup[1];
         let w_value = u16::from_le_bytes([setup[2], setup[3]]);
-        let _w_index = u16::from_le_bytes([setup[4], setup[5]]);
+        let w_index = u16::from_le_bytes([setup[4], setup[5]]);
         let w_length = u16::from_le_bytes([setup[6], setup[7]]);
 
         let req_type = (bm_request_type >> 5) & 0x03;
@@ -390,95 +447,211 @@ impl VirtualDualSenseSlot {
                 }
                 // GET_INTERFACE
                 0x0A => {
-                    let alt = self.control.lock().alt_setting;
+                    let iface = (w_index & 0xFF) as usize;
+                    let alt = self
+                        .control
+                        .lock()
+                        .alt_settings
+                        .get(iface)
+                        .copied()
+                        .unwrap_or(0);
                     let n = 1usize.min(max_len);
                     (0, n as u32, if n == 1 { vec![alt] } else { Vec::new() })
                 }
                 // SET_INTERFACE
                 0x0B => {
-                    self.control.lock().alt_setting = (w_value & 0xFF) as u8;
-                    (0, 0, Vec::new())
-                }
-                _ => (ERR_EPIPE, 0, Vec::new()),
-            },
-            // HID 1.11 Class requests
-            0x01 => match b_request {
-                // GET_REPORT
-                0x01 => {
-                    let report_type = (w_value >> 8) as u8;
-                    let report_id = (w_value & 0xFF) as u8;
-                    let mut bytes = match report_type {
-                        // Input report
-                        1 => self.in_pipe.lock().report.to_vec(),
-                        // Feature report
-                        3 => match report_id {
-                            DS_FEATURE_REPORT_CALIBRATION => build_calibration_feature_05(
-                                self.config.raw_calibration_05.as_ref(),
-                            )
-                            .to_vec(),
-                            FEATURE_REPORT_PAIRING_ID => {
-                                build_pairing_feature_09(self.config.virtual_mac).to_vec()
-                            }
-                            FEATURE_REPORT_FIRMWARE_ID => build_firmware_feature_20().to_vec(),
-                            0x08 => {
-                                let mut stub = vec![0u8; 48];
-                                stub[0] = 0x08;
-                                stub
-                            }
-                            0x22 => {
-                                let mut stub = vec![0u8; 64];
-                                stub[0] = 0x22;
-                                stub
-                            }
-                            other => {
-                                let mut stub = vec![0u8; max_len];
-                                if !stub.is_empty() {
-                                    stub[0] = other;
-                                }
-                                stub
-                            }
-                        },
-                        _ => return (ERR_EPIPE, 0, Vec::new()),
-                    };
-                    // Clamp cleanly to `wLength.min(transfer_buffer_length)` with `status = 0`
-                    // so `usbip-win2` never triggers a short-transfer error on `HidD_GetFeature`.
-                    bytes.truncate(max_len);
-                    let len = bytes.len() as u32;
-                    (0, len, bytes)
-                }
-                // GET_IDLE
-                0x02 => {
-                    let idle = self.control.lock().idle_rate;
-                    let n = 1usize.min(max_len);
-                    (0, n as u32, if n == 1 { vec![idle] } else { Vec::new() })
-                }
-                // GET_PROTOCOL
-                0x03 => {
-                    let proto = self.control.lock().protocol;
-                    let n = 1usize.min(max_len);
-                    (0, n as u32, if n == 1 { vec![proto] } else { Vec::new() })
-                }
-                // SET_REPORT
-                0x09 => {
-                    let report_type = (w_value >> 8) as u8;
-                    let report_id = (w_value & 0xFF) as u8;
-                    if report_type == 2 || out_data.first() == Some(&DS_OUTPUT_REPORT_USB) {
-                        self.handle_output_report_payload(report_id, out_data);
+                    let iface = (w_index & 0xFF) as usize;
+                    let alt = (w_value & 0xFF) as u8;
+                    let mut ctl = self.control.lock();
+                    if iface < ctl.alt_settings.len() {
+                        ctl.alt_settings[iface] = alt;
                     }
-                    (0, transfer_buffer_length, Vec::new())
-                }
-                // SET_IDLE
-                0x0A => {
-                    self.control.lock().idle_rate = (w_value >> 8) as u8;
-                    (0, 0, Vec::new())
-                }
-                // SET_PROTOCOL
-                0x0B => {
-                    self.control.lock().protocol = (w_value & 0xFF) as u8;
                     (0, 0, Vec::new())
                 }
                 _ => (ERR_EPIPE, 0, Vec::new()),
             },
+            // Class requests: UAC 1.0 (Interfaces 0..2 / Endpoints) & HID 1.11 (Interface 3)
+            0x01 => {
+                let recipient = bm_request_type & 0x1F;
+                let dir_in = (bm_request_type & 0x80) != 0;
+                let iface = (w_index & 0xFF) as u8;
+                let unit_id = (w_index >> 8) as u8;
+                let cs = (w_value >> 8) as u8;
+
+                // UAC 1.0 Endpoint Sampling Frequency Control (recipient == 2 Endpoint, cs == 0x01)
+                if recipient == 2 && cs == 0x01 {
+                    if dir_in {
+                        let rate = self.control.lock().sample_rate;
+                        let mut b = vec![
+                            (rate & 0xFF) as u8,
+                            ((rate >> 8) & 0xFF) as u8,
+                            ((rate >> 16) & 0xFF) as u8,
+                        ];
+                        b.truncate(max_len);
+                        let len = b.len() as u32;
+                        return (0, len, b);
+                    } else {
+                        if out_data.len() >= 3 {
+                            let rate = (out_data[0] as u32)
+                                | ((out_data[1] as u32) << 8)
+                                | ((out_data[2] as u32) << 16);
+                            if rate > 0 {
+                                self.control.lock().sample_rate = rate;
+                            }
+                        }
+                        return (0, transfer_buffer_length, Vec::new());
+                    }
+                }
+
+                // UAC 1.0 Feature Unit 2 (4ch Speaker/Haptics) & Feature Unit 5 (2ch Mic) on Interface 0
+                if recipient == 1 && iface == 0 && (unit_id == 2 || unit_id == 5) {
+                    let is_spk = unit_id == 2;
+                    return match (b_request, cs) {
+                        // SET_CUR Mute (0x01)
+                        (0x01, 0x01) if !dir_in => {
+                            if let Some(&m) = out_data.first() {
+                                let mut ctl = self.control.lock();
+                                if is_spk {
+                                    ctl.spk_mute = m != 0;
+                                } else {
+                                    ctl.mic_mute = m != 0;
+                                }
+                            }
+                            (0, transfer_buffer_length, Vec::new())
+                        }
+                        // GET_CUR Mute
+                        (0x81, 0x01) if dir_in => {
+                            let ctl = self.control.lock();
+                            let m = if is_spk { ctl.spk_mute } else { ctl.mic_mute };
+                            let n = 1usize.min(max_len);
+                            (0, n as u32, vec![u8::from(m); n])
+                        }
+                        // SET_CUR Volume (0x02)
+                        (0x01, 0x02) if !dir_in => {
+                            if out_data.len() >= 2 {
+                                let v = i16::from_le_bytes([out_data[0], out_data[1]]);
+                                let mut ctl = self.control.lock();
+                                if is_spk {
+                                    ctl.spk_vol_q8 = v;
+                                } else {
+                                    ctl.mic_vol_q8 = v;
+                                }
+                            }
+                            (0, transfer_buffer_length, Vec::new())
+                        }
+                        // GET_CUR Volume
+                        (0x81, 0x02) if dir_in => {
+                            let ctl = self.control.lock();
+                            let v = if is_spk { ctl.spk_vol_q8 } else { ctl.mic_vol_q8 };
+                            let mut b = v.to_le_bytes().to_vec();
+                            b.truncate(max_len);
+                            let len = b.len() as u32;
+                            (0, len, b)
+                        }
+                        // GET_MIN Volume (-64 dB = -0x4000)
+                        (0x82, 0x02) if dir_in => {
+                            let mut b = (-0x4000_i16).to_le_bytes().to_vec();
+                            b.truncate(max_len);
+                            let len = b.len() as u32;
+                            (0, len, b)
+                        }
+                        // GET_MAX Volume (0 dB = 0x0000)
+                        (0x83, 0x02) if dir_in => {
+                            let mut b = 0_i16.to_le_bytes().to_vec();
+                            b.truncate(max_len);
+                            let len = b.len() as u32;
+                            (0, len, b)
+                        }
+                        // GET_RES Volume (1 dB = 0x0100)
+                        (0x84, 0x02) if dir_in => {
+                            let mut b = 0x0100_i16.to_le_bytes().to_vec();
+                            b.truncate(max_len);
+                            let len = b.len() as u32;
+                            (0, len, b)
+                        }
+                        _ => (ERR_EPIPE, 0, Vec::new()),
+                    };
+                }
+
+                // HID 1.11 Class requests (Interface 3 / MI_03)
+                match b_request {
+                    // GET_REPORT
+                    0x01 => {
+                        let report_type = (w_value >> 8) as u8;
+                        let report_id = (w_value & 0xFF) as u8;
+                        let mut bytes = match report_type {
+                            // Input report
+                            1 => self.in_pipe.lock().report.to_vec(),
+                            // Feature report
+                            3 => match report_id {
+                                DS_FEATURE_REPORT_CALIBRATION => build_calibration_feature_05(
+                                    self.config.raw_calibration_05.as_ref(),
+                                )
+                                .to_vec(),
+                                FEATURE_REPORT_PAIRING_ID => {
+                                    build_pairing_feature_09(self.config.virtual_mac).to_vec()
+                                }
+                                FEATURE_REPORT_FIRMWARE_ID => build_firmware_feature_20().to_vec(),
+                                0x08 => {
+                                    let mut stub = vec![0u8; 48];
+                                    stub[0] = 0x08;
+                                    stub
+                                }
+                                0x22 => {
+                                    let mut stub = vec![0u8; 64];
+                                    stub[0] = 0x22;
+                                    stub
+                                }
+                                other => {
+                                    let mut stub = vec![0u8; max_len];
+                                    if !stub.is_empty() {
+                                        stub[0] = other;
+                                    }
+                                    stub
+                                }
+                            },
+                            _ => return (ERR_EPIPE, 0, Vec::new()),
+                        };
+                        // Clamp cleanly to `wLength.min(transfer_buffer_length)` with `status = 0`
+                        // so `usbip-win2` never triggers a short-transfer error on `HidD_GetFeature`.
+                        bytes.truncate(max_len);
+                        let len = bytes.len() as u32;
+                        (0, len, bytes)
+                    }
+                    // GET_IDLE
+                    0x02 => {
+                        let idle = self.control.lock().idle_rate;
+                        let n = 1usize.min(max_len);
+                        (0, n as u32, if n == 1 { vec![idle] } else { Vec::new() })
+                    }
+                    // GET_PROTOCOL
+                    0x03 => {
+                        let proto = self.control.lock().protocol;
+                        let n = 1usize.min(max_len);
+                        (0, n as u32, if n == 1 { vec![proto] } else { Vec::new() })
+                    }
+                    // SET_REPORT
+                    0x09 => {
+                        let report_type = (w_value >> 8) as u8;
+                        let report_id = (w_value & 0xFF) as u8;
+                        if report_type == 2 || out_data.first() == Some(&DS_OUTPUT_REPORT_USB) {
+                            self.handle_output_report_payload(report_id, out_data);
+                        }
+                        (0, transfer_buffer_length, Vec::new())
+                    }
+                    // SET_IDLE
+                    0x0A => {
+                        self.control.lock().idle_rate = (w_value >> 8) as u8;
+                        (0, 0, Vec::new())
+                    }
+                    // SET_PROTOCOL
+                    0x0B => {
+                        self.control.lock().protocol = (w_value & 0xFF) as u8;
+                        (0, 0, Vec::new())
+                    }
+                    _ => (ERR_EPIPE, 0, Vec::new()),
+                }
+            }
             _ => (ERR_EPIPE, 0, Vec::new()),
         }
     }
@@ -656,7 +829,7 @@ fn handle_client(mut stream: TcpStream, shared: Arc<ServerShared>) {
                 list
             };
 
-            let mut resp = Vec::with_capacity(12 + slots.len() * (312 + 4));
+            let mut resp = Vec::with_capacity(12 + slots.len() * (312 + 16));
             resp.extend_from_slice(&USBIP_VERSION.to_be_bytes());
             resp.extend_from_slice(&OP_REP_DEVLIST.to_be_bytes());
             resp.extend_from_slice(&0u32.to_be_bytes()); // status = OK
@@ -664,7 +837,14 @@ fn handle_client(mut stream: TcpStream, shared: Arc<ServerShared>) {
 
             for slot in &slots {
                 slot.encode_usbip_device_record(&mut resp);
-                // usbip_usb_interface (4 bytes): HID class 0x03, subclass 0, protocol 0, pad 0.
+                // 4 × usbip_usb_interface (4 bytes each):
+                // MI_00: AudioControl (0x01, 0x01, 0x00, 0x00)
+                // MI_01: AudioStreaming OUT (0x01, 0x02, 0x00, 0x00)
+                // MI_02: AudioStreaming IN (0x01, 0x02, 0x00, 0x00)
+                // MI_03: HID (0x03, 0x00, 0x00, 0x00)
+                resp.extend_from_slice(&[0x01, 0x01, 0x00, 0x00]);
+                resp.extend_from_slice(&[0x01, 0x02, 0x00, 0x00]);
+                resp.extend_from_slice(&[0x01, 0x02, 0x00, 0x00]);
                 resp.extend_from_slice(&[0x03, 0x00, 0x00, 0x00]);
             }
 
@@ -714,8 +894,21 @@ fn handle_client(mut stream: TcpStream, shared: Arc<ServerShared>) {
             slot.imported.store(true, Ordering::Release);
             debug!(bus_id = %slot.bus_id, "USB/IP client imported virtual DualSense");
 
+            let pacer_stop = Arc::new(AtomicBool::new(false));
+            let pacer_stop_c = Arc::clone(&pacer_stop);
+            let slot_c = Arc::clone(&slot);
+            let shared_c = Arc::clone(&shared);
+            let pacer = thread::Builder::new()
+                .name("usbip-ds-iso".to_string())
+                .spawn(move || iso_pacer_loop(slot_c, shared_c, pacer_stop_c))
+                .ok();
+
             run_urb_loop(&mut stream, &slot, &shared);
 
+            pacer_stop.store(true, Ordering::Release);
+            if let Some(h) = pacer {
+                let _ = h.join();
+            }
             slot.disconnect_client();
             debug!(bus_id = %slot.bus_id, "USB/IP client disconnected");
         }
@@ -730,7 +923,10 @@ fn handle_client(mut stream: TcpStream, shared: Arc<ServerShared>) {
 
 fn run_urb_loop(stream: &mut TcpStream, slot: &VirtualDualSenseSlot, shared: &ServerShared) {
     let mut hdr = [0u8; USBIP_HEADER_SIZE];
-    let mut out_buf: Vec<u8> = Vec::with_capacity(256);
+    let mut out_buf: Vec<u8> = Vec::with_capacity(4096);
+    let mut iso_buf: Vec<u8> = Vec::with_capacity(1024);
+    let mut out_clock = Instant::now();
+    let mut in_clock = Instant::now();
 
     while !shared.shutdown.load(Ordering::Acquire) {
         if stream.read_exact(&mut hdr).is_err() {
@@ -747,6 +943,13 @@ fn run_urb_loop(stream: &mut TcpStream, slot: &VirtualDualSenseSlot, shared: &Se
             USBIP_CMD_SUBMIT => {
                 let _transfer_flags = u32::from_be_bytes([hdr[20], hdr[21], hdr[22], hdr[23]]);
                 let transfer_len = u32::from_be_bytes([hdr[24], hdr[25], hdr[26], hdr[27]]);
+                let start_frame = u32::from_be_bytes([hdr[28], hdr[29], hdr[30], hdr[31]]);
+                let num_packets_raw = i32::from_be_bytes([hdr[32], hdr[33], hdr[34], hdr[35]]);
+                let num_packets = if num_packets_raw > 0 {
+                    num_packets_raw as usize
+                } else {
+                    0
+                };
                 let mut setup = [0u8; 8];
                 setup.copy_from_slice(&hdr[40..48]);
 
@@ -760,6 +963,22 @@ fn run_urb_loop(stream: &mut TcpStream, slot: &VirtualDualSenseSlot, shared: &Se
                     out_buf.resize(len, 0);
                     if stream.read_exact(&mut out_buf).is_err() {
                         break;
+                    }
+                }
+
+                let mut packets = Vec::new();
+                if num_packets > 0 {
+                    if num_packets > MAX_ISO_PACKETS {
+                        warn!(num_packets, "rejecting oversized USB/IP ISO packet count");
+                        break;
+                    }
+                    iso_buf.resize(num_packets * 16, 0);
+                    if stream.read_exact(&mut iso_buf).is_err() {
+                        break;
+                    }
+                    packets.reserve(num_packets);
+                    for chunk in iso_buf.chunks_exact(16) {
+                        packets.push(IsoPacketDesc::from_be_bytes(chunk));
                     }
                 }
 
@@ -778,6 +997,38 @@ fn run_urb_loop(stream: &mut TcpStream, slot: &VirtualDualSenseSlot, shared: &Se
                         {
                             break;
                         }
+                    }
+                    // Isochronous OUT EP 0x01 (4ch 48kHz Speaker/Haptics)
+                    (EP_ISO_OUT, USBIP_DIR_OUT) if !packets.is_empty() => {
+                        for pkt in &mut packets {
+                            pkt.actual_length = pkt.length;
+                            pkt.status = 0;
+                        }
+                        let now = Instant::now();
+                        if out_clock < now {
+                            out_clock = now;
+                        }
+                        out_clock += Duration::from_millis(packets.len() as u64);
+                        slot.iso_out_pending.lock().push_back(PendingIsoUrb {
+                            seqnum,
+                            start_frame,
+                            due: out_clock,
+                            packets,
+                        });
+                    }
+                    // Isochronous IN EP 0x82 (2ch 48kHz Mic)
+                    (EP_ISO_IN, USBIP_DIR_IN) if !packets.is_empty() => {
+                        let now = Instant::now();
+                        if in_clock < now {
+                            in_clock = now;
+                        }
+                        in_clock += Duration::from_millis(packets.len() as u64);
+                        slot.iso_in_pending.lock().push_back(PendingIsoUrb {
+                            seqnum,
+                            start_frame,
+                            due: in_clock,
+                            packets,
+                        });
                     }
                     // Interrupt IN EP 0x84 (ep == 4, direction == IN)
                     (EP_INTERRUPT_IN, USBIP_DIR_IN) => {
@@ -823,7 +1074,7 @@ fn run_urb_loop(stream: &mut TcpStream, slot: &VirtualDualSenseSlot, shared: &Se
             }
             USBIP_CMD_UNLINK => {
                 let unlink_seqnum = u32::from_be_bytes([hdr[20], hdr[21], hdr[22], hdr[23]]);
-                let removed = {
+                let mut removed = {
                     let mut pipe = slot.in_pipe.lock();
                     if let Some(pos) = pipe.pending.iter().position(|u| u.seqnum == unlink_seqnum) {
                         pipe.pending.remove(pos);
@@ -832,6 +1083,20 @@ fn run_urb_loop(stream: &mut TcpStream, slot: &VirtualDualSenseSlot, shared: &Se
                         false
                     }
                 };
+                if !removed {
+                    let mut q = slot.iso_out_pending.lock();
+                    if let Some(pos) = q.iter().position(|u| u.seqnum == unlink_seqnum) {
+                        q.remove(pos);
+                        removed = true;
+                    }
+                }
+                if !removed {
+                    let mut q = slot.iso_in_pending.lock();
+                    if let Some(pos) = q.iter().position(|u| u.seqnum == unlink_seqnum) {
+                        q.remove(pos);
+                        removed = true;
+                    }
+                }
                 let status = if removed { ERR_ECONNRESET } else { 0 };
                 if send_ret_unlink_locked(slot, seqnum, status).is_err() {
                     break;
@@ -846,6 +1111,179 @@ fn run_urb_loop(stream: &mut TcpStream, slot: &VirtualDualSenseSlot, shared: &Se
             }
         }
     }
+}
+
+struct HighResTimer(HANDLE);
+
+impl HighResTimer {
+    fn new() -> Option<Self> {
+        let h = unsafe {
+            CreateWaitableTimerExW(
+                None,
+                None,
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS.0,
+            )
+        }
+        .ok()?;
+        Some(Self(h))
+    }
+
+    fn wait_us(&self, us: u64) {
+        let due_100ns = -((us as i64) * 10);
+        unsafe {
+            if SetWaitableTimerEx(self.0, &due_100ns, 0, None, None, None, 0).is_ok() {
+                let _ = WaitForSingleObject(self.0, 100);
+            } else {
+                thread::sleep(Duration::from_micros(us));
+            }
+        }
+    }
+}
+
+impl Drop for HighResTimer {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+fn iso_pacer_loop(
+    slot: Arc<VirtualDualSenseSlot>,
+    shared: Arc<ServerShared>,
+    stop: Arc<AtomicBool>,
+) {
+    let timer = HighResTimer::new();
+    let mut silence_buf: Vec<u8> = Vec::with_capacity(4096);
+    while !stop.load(Ordering::Acquire) && !shared.shutdown.load(Ordering::Acquire) {
+        let now = Instant::now();
+
+        loop {
+            let due_out = {
+                let mut q = slot.iso_out_pending.lock();
+                if q.front().is_some_and(|u| u.due <= now) {
+                    q.pop_front()
+                } else {
+                    None
+                }
+            };
+            let Some(urb) = due_out else {
+                break;
+            };
+            let total_len: u32 = urb.packets.iter().map(|p| p.actual_length).sum();
+            if send_ret_submit_iso_locked(
+                &slot,
+                urb.seqnum,
+                0,
+                total_len,
+                urb.start_frame,
+                &[],
+                &urb.packets,
+            )
+            .is_err()
+            {
+                return;
+            }
+        }
+
+        loop {
+            let due_in = {
+                let mut q = slot.iso_in_pending.lock();
+                if q.front().is_some_and(|u| u.due <= now) {
+                    q.pop_front()
+                } else {
+                    None
+                }
+            };
+            let Some(mut urb) = due_in else {
+                break;
+            };
+            let mut total_bytes = 0usize;
+            for pkt in &mut urb.packets {
+                // 2ch 48kHz 16-bit PCM = 192 bytes/ms, 4-byte aligned per stereo frame.
+                let pkt_bytes = pkt.length.min(192);
+                let aligned = (pkt_bytes / 4) * 4;
+                pkt.actual_length = aligned;
+                pkt.status = 0;
+                total_bytes += aligned as usize;
+            }
+            silence_buf.clear();
+            silence_buf.resize(total_bytes, 0);
+            if send_ret_submit_iso_locked(
+                &slot,
+                urb.seqnum,
+                0,
+                silence_buf.len() as u32,
+                urb.start_frame,
+                &silence_buf,
+                &urb.packets,
+            )
+            .is_err()
+            {
+                return;
+            }
+        }
+
+        let earliest = {
+            let out_due = slot.iso_out_pending.lock().front().map(|u| u.due);
+            let in_due = slot.iso_in_pending.lock().front().map(|u| u.due);
+            match (out_due, in_due) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            }
+        };
+        let now_after = Instant::now();
+        if earliest.is_some_and(|d| d <= now_after) {
+            continue;
+        }
+        let wait_us = match earliest {
+            Some(d) => d
+                .saturating_duration_since(now_after)
+                .as_micros()
+                .clamp(250, 1_000) as u64,
+            None => 1_000,
+        };
+        if let Some(t) = timer.as_ref() {
+            t.wait_us(wait_us);
+        } else {
+            thread::sleep(Duration::from_micros(wait_us));
+        }
+    }
+}
+
+fn send_ret_submit_iso_locked(
+    slot: &VirtualDualSenseSlot,
+    seqnum: u32,
+    status: i32,
+    actual_length: u32,
+    start_frame: u32,
+    payload: &[u8],
+    iso_packets: &[IsoPacketDesc],
+) -> io::Result<()> {
+    let mut guard = slot.writer.lock();
+    let stream = guard
+        .as_mut()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "slot writer disconnected"))?;
+    let mut packet =
+        Vec::with_capacity(USBIP_HEADER_SIZE + payload.len() + iso_packets.len() * 16);
+    packet.extend_from_slice(&USBIP_RET_SUBMIT.to_be_bytes());
+    packet.extend_from_slice(&seqnum.to_be_bytes());
+    packet.extend_from_slice(&0u32.to_be_bytes()); // devid
+    packet.extend_from_slice(&0u32.to_be_bytes()); // direction
+    packet.extend_from_slice(&0u32.to_be_bytes()); // ep
+    packet.extend_from_slice(&status.to_be_bytes());
+    packet.extend_from_slice(&actual_length.to_be_bytes());
+    packet.extend_from_slice(&start_frame.to_be_bytes());
+    packet.extend_from_slice(&(iso_packets.len() as u32).to_be_bytes());
+    packet.extend_from_slice(&0u32.to_be_bytes()); // error_count
+    packet.extend_from_slice(&[0u8; 8]); // padding
+    packet.extend_from_slice(payload);
+    for pkt in iso_packets {
+        pkt.write_be_bytes(&mut packet);
+    }
+    stream.write_all(&packet)?;
+    stream.flush()
 }
 
 fn send_ret_submit_locked(
@@ -1040,11 +1478,19 @@ mod tests {
             );
             assert_eq!(u16::from_be_bytes([dev[300], dev[301]]), SONY_VID);
             assert_eq!(u16::from_be_bytes([dev[302], dev[303]]), DUALSENSE_PID);
-            assert_eq!(dev[311], 1); // bNumInterfaces
+            assert_eq!(dev[311], 4); // bNumInterfaces (MI_00..MI_02 Audio + MI_03 HID)
 
-            let mut iface = [0u8; 4];
-            client.read_exact(&mut iface).unwrap();
-            assert_eq!(iface, [0x03, 0x00, 0x00, 0x00]);
+            let expected_ifaces = [
+                [0x01, 0x01, 0x00, 0x00],
+                [0x01, 0x02, 0x00, 0x00],
+                [0x01, 0x02, 0x00, 0x00],
+                [0x03, 0x00, 0x00, 0x00],
+            ];
+            for expected_iface in expected_ifaces {
+                let mut iface = [0u8; 4];
+                client.read_exact(&mut iface).unwrap();
+                assert_eq!(iface, expected_iface);
+            }
         }
 
         // OP_REQ_IMPORT unknown busid -> error status 1
@@ -1091,15 +1537,15 @@ mod tests {
             slot.dev_id(),
             USBIP_DIR_IN,
             0,
-            64,
-            [0x80, 0x06, 0x00, 0x02, 0x00, 0x00, 64, 0],
+            255,
+            [0x80, 0x06, 0x00, 0x02, 0x00, 0x00, 255, 0],
             &[],
         );
         let (_, st, len, data) = read_ret_submit(&mut client, true);
         assert_eq!((st, len as usize), (0, CONFIG_DESCRIPTOR.len()));
         assert_eq!(data, CONFIG_DESCRIPTOR);
 
-        // 3. GET_DESCRIPTOR HID Report (0x22)
+        // 3. GET_DESCRIPTOR HID Report (0x22) on Interface 3 (MI_03)
         let rep_len = HID_REPORT_DESCRIPTOR.len() as u16;
         let [rl_lo, rl_hi] = (rep_len + 64).to_le_bytes();
         send_cmd_submit(
@@ -1109,7 +1555,7 @@ mod tests {
             USBIP_DIR_IN,
             0,
             (rep_len + 64) as u32,
-            [0x81, 0x06, 0x00, 0x22, 0x00, 0x00, rl_lo, rl_hi],
+            [0x81, 0x06, 0x00, 0x22, 0x03, 0x00, rl_lo, rl_hi],
             &[],
         );
         let (_, st, len, data) = read_ret_submit(&mut client, true);
@@ -1229,6 +1675,86 @@ mod tests {
         );
         let (_, st, len, data) = read_ret_submit(&mut client, true);
         assert_eq!((st, len, data), (0, 1, vec![1]));
+
+        // 9. UAC 1.0 SET_INTERFACE(1, 1) + GET_CUR Volume on Feature Unit 2 + ISO OUT/IN
+        send_cmd_submit(
+            &mut client,
+            12,
+            slot.dev_id(),
+            USBIP_DIR_OUT,
+            0,
+            0,
+            [0x01, 0x0B, 0x01, 0x00, 0x01, 0x00, 0, 0],
+            &[],
+        );
+        let (_, st, len, _) = read_ret_submit(&mut client, false);
+        assert_eq!((st, len), (0, 0));
+
+        send_cmd_submit(
+            &mut client,
+            13,
+            slot.dev_id(),
+            USBIP_DIR_IN,
+            0,
+            2,
+            [0xA1, 0x81, 0x00, 0x02, 0x00, 0x02, 2, 0],
+            &[],
+        );
+        let (_, st, len, data) = read_ret_submit(&mut client, true);
+        assert_eq!((st, len, data), (0, 2, vec![0, 0]));
+
+        // ISO OUT: 1 packet of 384 bytes (4ch 48kHz 16-bit PCM)
+        let mut iso_out = Vec::with_capacity(USBIP_HEADER_SIZE + 384 + 16);
+        let mut hdr = [0u8; USBIP_HEADER_SIZE];
+        hdr[0..4].copy_from_slice(&USBIP_CMD_SUBMIT.to_be_bytes());
+        hdr[4..8].copy_from_slice(&14u32.to_be_bytes());
+        hdr[8..12].copy_from_slice(&slot.dev_id().to_be_bytes());
+        hdr[12..16].copy_from_slice(&USBIP_DIR_OUT.to_be_bytes());
+        hdr[16..20].copy_from_slice(&EP_ISO_OUT.to_be_bytes());
+        hdr[24..28].copy_from_slice(&384u32.to_be_bytes());
+        hdr[32..36].copy_from_slice(&1u32.to_be_bytes());
+        iso_out.extend_from_slice(&hdr);
+        iso_out.extend_from_slice(&[0u8; 384]);
+        IsoPacketDesc {
+            offset: 0,
+            length: 384,
+            actual_length: 0,
+            status: 0,
+        }
+        .write_be_bytes(&mut iso_out);
+        client.write_all(&iso_out).unwrap();
+        let mut ret_out = [0u8; USBIP_HEADER_SIZE + 16];
+        client.read_exact(&mut ret_out).unwrap();
+        assert_eq!(
+            u32::from_be_bytes([ret_out[24], ret_out[25], ret_out[26], ret_out[27]]),
+            384
+        );
+
+        // ISO IN: 1 packet of 192 bytes (2ch 48kHz 16-bit silence)
+        let mut iso_in = Vec::with_capacity(USBIP_HEADER_SIZE + 16);
+        let mut in_hdr = [0u8; USBIP_HEADER_SIZE];
+        in_hdr[0..4].copy_from_slice(&USBIP_CMD_SUBMIT.to_be_bytes());
+        in_hdr[4..8].copy_from_slice(&15u32.to_be_bytes());
+        in_hdr[8..12].copy_from_slice(&slot.dev_id().to_be_bytes());
+        in_hdr[12..16].copy_from_slice(&USBIP_DIR_IN.to_be_bytes());
+        in_hdr[16..20].copy_from_slice(&EP_ISO_IN.to_be_bytes());
+        in_hdr[24..28].copy_from_slice(&192u32.to_be_bytes());
+        in_hdr[32..36].copy_from_slice(&1u32.to_be_bytes());
+        iso_in.extend_from_slice(&in_hdr);
+        IsoPacketDesc {
+            offset: 0,
+            length: 192,
+            actual_length: 0,
+            status: 0,
+        }
+        .write_be_bytes(&mut iso_in);
+        client.write_all(&iso_in).unwrap();
+        let mut ret_in = vec![0u8; USBIP_HEADER_SIZE + 192 + 16];
+        client.read_exact(&mut ret_in).unwrap();
+        assert_eq!(
+            u32::from_be_bytes([ret_in[24], ret_in[25], ret_in[26], ret_in[27]]),
+            192
+        );
     }
 
     #[test]

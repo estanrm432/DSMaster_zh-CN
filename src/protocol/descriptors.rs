@@ -8,8 +8,8 @@
 
 use super::constants::{DUALSENSE_PID, SONY_VID};
 
-pub const USB_STRING_MANUFACTURER: &str = "DSMaster";
-pub const USB_STRING_PRODUCT: &str = "Virtual DualSense Controller";
+pub const USB_STRING_MANUFACTURER: &str = "Sony Interactive Entertainment";
+pub const USB_STRING_PRODUCT: &str = "DualSense Wireless Controller";
 
 /// Clean-room USB-IF HID 1.11 Report Descriptor for a Generic Desktop Gamepad matching the
 /// DualSense USB wire layout:
@@ -87,30 +87,54 @@ pub const HID_REPORT_DESCRIPTOR: &[u8] = &[
     0x95, 0x2F, // Report Count (47)
     0x91, 0x02, // Output (Data, Var, Abs)
     // --- Feature Report 0x05: IMU Calibration (40 payload bytes -> 41 bytes total) ---
+    // Sony libScePad (modern firmware >= 0x0001_003E) requires UsagePage 0xFF00, Usage 0x33, Count 0x28.
     0x85, 0x05, // Report ID (5)
-    0x09, 0x24, // Usage (0x24)
+    0x09, 0x33, // Usage (0x33)
     0x95, 0x28, // Report Count (40)
     0xB1, 0x02, // Feature (Data, Var, Abs)
     // --- Feature Report 0x08: Host Config Stub (47 payload bytes -> 48 bytes total) ---
     0x85, 0x08, // Report ID (8)
-    0x09, 0x25, // Usage (0x25)
+    0x09, 0x34, // Usage (0x34)
     0x95, 0x2F, // Report Count (47)
     0xB1, 0x02, // Feature (Data, Var, Abs)
     // --- Feature Report 0x09: Pairing / MAC Address (19 payload bytes -> 20 bytes total) ---
     0x85, 0x09, // Report ID (9)
-    0x09, 0x26, // Usage (0x26)
+    0x09, 0x24, // Usage (0x24)
     0x95, 0x13, // Report Count (19)
     0xB1, 0x02, // Feature (Data, Var, Abs)
+    // --- Feature Reports 0x0A, 0x0B, 0x0C (63 payload bytes -> 64 bytes total) ---
+    0x85, 0x0A, 0x09, 0x25, 0x95, 0x3F, 0xB1, 0x02,
+    0x85, 0x0B, 0x09, 0x37, 0x95, 0x3F, 0xB1, 0x02,
+    0x85, 0x0C, 0x09, 0x38, 0x95, 0x3F, 0xB1, 0x02,
     // --- Feature Report 0x20: Firmware & Hardware Info (63 payload bytes -> 64 bytes total) ---
+    // Sony libScePad validates UsagePage 0xFF00, Usage 0x26, Count 0x3F for USB DualSense detection.
     0x85, 0x20, // Report ID (0x20)
+    0x09, 0x26, // Usage (0x26)
+    0x95, 0x3F, // Report Count (63)
+    0xB1, 0x02, // Feature (Data, Var, Abs)
+    // --- Feature Report 0x21: Extended Firmware Stub (63 payload bytes -> 64 bytes total) ---
+    0x85, 0x21, 0x09, 0x39, 0x95, 0x3F, 0xB1, 0x02,
+    // --- Feature Report 0x22: Extended Info Stub (63 payload bytes -> 64 bytes total) ---
+    0x85, 0x22, // Report ID (0x22)
     0x09, 0x27, // Usage (0x27)
     0x95, 0x3F, // Report Count (63)
     0xB1, 0x02, // Feature (Data, Var, Abs)
-    // --- Feature Report 0x22: Extended Info Stub (63 payload bytes -> 64 bytes total) ---
-    0x85, 0x22, // Report ID (0x22)
-    0x09, 0x28, // Usage (0x28)
-    0x95, 0x3F, // Report Count (63)
-    0xB1, 0x02, // Feature (Data, Var, Abs)
+    // --- Feature Reports 0x80..0x85, 0xA0, 0xE0, 0xF0..0xF2, 0xF4, 0xF5 ---
+    // Note: Report 0x85 (Usage 0x2D, Count 2 -> 3 bytes total) is probed by Sony libScePad
+    // alongside Report 0x20 (Usage 0x26, Count 63) to distinguish USB DualSense from Bluetooth.
+    0x85, 0x80, 0x09, 0x28, 0x95, 0x3F, 0xB1, 0x02,
+    0x85, 0x81, 0x09, 0x29, 0x95, 0x3F, 0xB1, 0x02,
+    0x85, 0x82, 0x09, 0x2A, 0x95, 0x3F, 0xB1, 0x02,
+    0x85, 0x83, 0x09, 0x2B, 0x95, 0x3F, 0xB1, 0x02,
+    0x85, 0x84, 0x09, 0x2C, 0x95, 0x3F, 0xB1, 0x02,
+    0x85, 0x85, 0x09, 0x2D, 0x95, 0x02, 0xB1, 0x02,
+    0x85, 0xA0, 0x09, 0x2E, 0x95, 0x3F, 0xB1, 0x02,
+    0x85, 0xE0, 0x09, 0x2F, 0x95, 0x3F, 0xB1, 0x02,
+    0x85, 0xF0, 0x09, 0x30, 0x95, 0x3F, 0xB1, 0x02,
+    0x85, 0xF1, 0x09, 0x31, 0x95, 0x3F, 0xB1, 0x02,
+    0x85, 0xF2, 0x09, 0x32, 0x95, 0x3F, 0xB1, 0x02,
+    0x85, 0xF4, 0x09, 0x35, 0x95, 0x3F, 0xB1, 0x02,
+    0x85, 0xF5, 0x09, 0x36, 0x95, 0x3F, 0xB1, 0x02,
     // End Collection
     0xC0,
 ];
@@ -136,7 +160,7 @@ pub const DEVICE_DESCRIPTOR: [u8; 18] = [
     0x01,                        // bcdDevice hi
     1,                           // iManufacturer
     2,                           // iProduct
-    3,                           // iSerialNumber
+    0,                           // iSerialNumber (0 = none, matching real wired DualSense)
     1,                           // bNumConfigurations
 ];
 
@@ -153,23 +177,74 @@ pub const HID_DESCRIPTOR: [u8; 9] = [
     HID_REPORT_LEN_HI, // wDescriptorLength hi
 ];
 
-/// Clean-room USB 2.0 Configuration Descriptor bundle (41 bytes):
-/// Config (9B) + HID Interface 0 (9B) + HID Descriptor (9B) + EP 0x84 IN (7B) + EP 0x03 OUT (7B).
-pub const CONFIG_DESCRIPTOR: [u8; 41] = [
+/// Clean-room USB 2.0 Composite Configuration Descriptor bundle (228 bytes):
+/// - Configuration Descriptor (9B, `bNumInterfaces = 4`)
+/// - Interface 0 (`MI_00`): UAC 1.0 AudioControl (Header + 4ch Quad Speaker/Haptics IT1->FU2->OT3 + 2ch Mic IT4->FU5->OT6, CS length = 74B)
+/// - Interface 1 (`MI_01`): UAC 1.0 AudioStreaming OUT (4ch 48 kHz 16-bit PCM, EP 0x01 ISO OUT 384B/ms)
+/// - Interface 2 (`MI_02`): UAC 1.0 AudioStreaming IN (2ch 48 kHz 16-bit PCM, EP 0x82 ISO IN 192B/ms)
+/// - Interface 3 (`MI_03`): HID Gamepad (HID Descriptor + EP 0x84 Interrupt IN 64B + EP 0x03 Interrupt OUT 64B)
+pub const CONFIG_DESCRIPTOR: [u8; 228] = [
     // Configuration Descriptor (9 bytes)
     9,    // bLength
     0x02, // bDescriptorType (Configuration)
-    41,   // wTotalLength lo
+    228,  // wTotalLength lo
     0,    // wTotalLength hi
-    1,    // bNumInterfaces
+    4,    // bNumInterfaces (MI_00..MI_02 UAC 1.0 Audio + MI_03 HID)
     1,    // bConfigurationValue
     0,    // iConfiguration
     0x80, // bmAttributes (Bus-powered)
     0xFA, // bMaxPower (500 mA)
-    // Interface Descriptor 0: HID (9 bytes)
+
+    // --- Interface 0 (MI_00): UAC 1.0 AudioControl (9B + 74B CS = 83B) ---
+    9, 0x04, 0, 0, 0, 0x01, 0x01, 0x00, 0,
+    // Class-Specific AC Interface Header (10B, bcdADC = 1.00, wTotalLength = 74, bInCollection = 2: [1, 2])
+    10, 0x24, 0x01, 0x00, 0x01, 74, 0, 2, 1, 2,
+    // Input Terminal 1: USB Streaming -> 4ch Quadraphonic (FL, FR, RL, RR: wChannelConfig = 0x0033) (12B)
+    12, 0x24, 0x02, 1, 0x01, 0x01, 0, 4, 0x33, 0x00, 0, 0,
+    // Feature Unit 2: 4ch Speaker/Haptics Mute + Volume (12B: bControlSize = 1, master + 4 ch)
+    12, 0x24, 0x06, 2, 1, 1, 0x03, 0x00, 0x00, 0x00, 0x00, 0,
+    // Output Terminal 3: Speaker (0x0301) (9B)
+    9, 0x24, 0x03, 3, 0x01, 0x03, 0, 2, 0,
+    // Input Terminal 4: Microphone (0x0201), 2ch Stereo (wChannelConfig = 0x0003) (12B)
+    12, 0x24, 0x02, 4, 0x01, 0x02, 0, 2, 0x03, 0x00, 0, 0,
+    // Feature Unit 5: 2ch Mic Mute + Volume (10B: bControlSize = 1, master + 2 ch)
+    10, 0x24, 0x06, 5, 4, 1, 0x03, 0x00, 0x00, 0,
+    // Output Terminal 6: Microphone -> USB Streaming (0x0101) (9B)
+    9, 0x24, 0x03, 6, 0x01, 0x01, 0, 5, 0,
+
+    // --- Interface 1 (MI_01): UAC 1.0 AudioStreaming OUT (4ch 48 kHz 16-bit PCM) ---
+    // Alt 0: Zero-Bandwidth (9B)
+    9, 0x04, 1, 0, 0, 0x01, 0x02, 0x00, 0,
+    // Alt 1: Active (9B)
+    9, 0x04, 1, 1, 1, 0x01, 0x02, 0x00, 0,
+    // Class-Specific AS General (7B, bTerminalLink = 1, PCM = 0x0001)
+    7, 0x24, 0x01, 1, 1, 0x01, 0x00,
+    // Class-Specific AS Format Type I (11B: 4ch, 2B subframe, 16-bit, 48000 Hz)
+    11, 0x24, 0x02, 0x01, 4, 2, 16, 1, 0x80, 0xBB, 0x00,
+    // Standard ISO OUT Endpoint 0x01 (9B: Iso + Adaptive = 0x09, wMaxPacketSize = 384 (0x0180), bInterval = 1)
+    9, 0x05, 0x01, 0x09, 0x80, 0x01, 1, 0, 0,
+    // Class-Specific AS Isochronous Audio Data Endpoint (7B)
+    7, 0x25, 0x01, 0x01, 0, 0, 0,
+
+    // --- Interface 2 (MI_02): UAC 1.0 AudioStreaming IN (2ch 48 kHz 16-bit PCM) ---
+    // Alt 0: Zero-Bandwidth (9B)
+    9, 0x04, 2, 0, 0, 0x01, 0x02, 0x00, 0,
+    // Alt 1: Active (9B)
+    9, 0x04, 2, 1, 1, 0x01, 0x02, 0x00, 0,
+    // Class-Specific AS General (7B, bTerminalLink = 6, PCM = 0x0001)
+    7, 0x24, 0x01, 6, 1, 0x01, 0x00,
+    // Class-Specific AS Format Type I (11B: 2ch, 2B subframe, 16-bit, 48000 Hz)
+    11, 0x24, 0x02, 0x01, 2, 2, 16, 1, 0x80, 0xBB, 0x00,
+    // Standard ISO IN Endpoint 0x82 (9B: Iso + Async = 0x05, wMaxPacketSize = 192 (0x00C0), bInterval = 1)
+    9, 0x05, 0x82, 0x05, 0xC0, 0x00, 1, 0, 0,
+    // Class-Specific AS Isochronous Audio Data Endpoint (7B)
+    7, 0x25, 0x01, 0x01, 0, 0, 0,
+
+    // --- Interface 3 (MI_03): HID Gamepad (32B) ---
+    // Interface Descriptor 3: HID (9 bytes)
     9,    // bLength
     0x04, // bDescriptorType (Interface)
-    0,    // bInterfaceNumber
+    3,    // bInterfaceNumber (MI_03)
     0,    // bAlternateSetting
     2,    // bNumEndpoints
     0x03, // bInterfaceClass (HID)
@@ -220,7 +295,7 @@ fn encode_utf16_string_descriptor(s: &str) -> Vec<u8> {
 /// Builds a USB 2.0 String Descriptor for `index`:
 /// - `0`: Supported Language IDs (`0x0409` English US)
 /// - `1`: Manufacturer (`"DSMaster"`)
-/// - `2`: Product (`"Virtual DualSense Controller"`)
+/// - `2`: Product (`"Wireless Controller"`)
 /// - `3`: Serial Number (`serial`, e.g. `"DSMASTER-VDS-01"`)
 pub fn build_string_descriptor(index: u8, serial: &str) -> Option<Vec<u8>> {
     match index {
@@ -255,7 +330,28 @@ mod tests {
         assert_eq!(CONFIG_DESCRIPTOR[1], 0x02);
         let w_total = u16::from_le_bytes([CONFIG_DESCRIPTOR[2], CONFIG_DESCRIPTOR[3]]) as usize;
         assert_eq!(w_total, CONFIG_DESCRIPTOR.len());
-        assert_eq!(&CONFIG_DESCRIPTOR[18..27], &HID_DESCRIPTOR);
+        assert_eq!(CONFIG_DESCRIPTOR[4], 4); // 4 interfaces (MI_00..MI_02 Audio + MI_03 HID)
+
+        // Walk every sub-descriptor cleanly and confirm HID descriptor is on Interface 3 (MI_03).
+        let mut off = 0usize;
+        let mut found_hid_desc = false;
+        let mut found_hid_iface_3 = false;
+        while off < CONFIG_DESCRIPTOR.len() {
+            let b_len = CONFIG_DESCRIPTOR[off] as usize;
+            let b_type = CONFIG_DESCRIPTOR[off + 1];
+            assert!(b_len >= 2 && off + b_len <= CONFIG_DESCRIPTOR.len());
+            if b_type == 0x04 && CONFIG_DESCRIPTOR[off + 2] == 3 && CONFIG_DESCRIPTOR[off + 5] == 0x03 {
+                found_hid_iface_3 = true;
+            }
+            if b_type == 0x21 {
+                assert_eq!(&CONFIG_DESCRIPTOR[off..off + b_len], &HID_DESCRIPTOR);
+                found_hid_desc = true;
+            }
+            off += b_len;
+        }
+        assert_eq!(off, CONFIG_DESCRIPTOR.len());
+        assert!(found_hid_iface_3, "expected HID interface on MI_03");
+        assert!(found_hid_desc, "expected embedded HID class descriptor");
 
         let hid_rep_len = u16::from_le_bytes([HID_DESCRIPTOR[7], HID_DESCRIPTOR[8]]) as usize;
         assert_eq!(hid_rep_len, HID_REPORT_DESCRIPTOR.len());
@@ -327,6 +423,85 @@ mod tests {
         assert_eq!(feature_bits.get(&0x09), Some(&(19 * 8))); // 20B with ID
         assert_eq!(feature_bits.get(&0x20), Some(&(63 * 8))); // 64B with ID
         assert_eq!(feature_bits.get(&0x22), Some(&(63 * 8))); // 64B with ID
+        assert_eq!(feature_bits.get(&0x85), Some(&(2 * 8))); // 3B with ID
+    }
+
+    #[test]
+    fn hid_report_descriptor_matches_dualsense_usb_feature_caps() {
+        use std::collections::HashSet;
+
+        let mut idx = 0usize;
+        let mut usage_page: u16 = 0;
+        let mut report_id: u8 = 0;
+        let mut report_size: usize = 0;
+        let mut report_count: usize = 0;
+        let mut local_usage: Option<u16> = None;
+
+        // Map of report_id -> (usage_page, usage, report_size, report_count)
+        let mut feature_caps: HashMap<u8, (u16, u16, usize, usize)> = HashMap::new();
+        let mut seen_feature_usages: HashSet<(u16, u16)> = HashSet::new();
+
+        while idx < HID_REPORT_DESCRIPTOR.len() {
+            let prefix = HID_REPORT_DESCRIPTOR[idx];
+            assert_ne!(prefix, 0xFE, "unexpected long HID item");
+            let data_len = match prefix & 0x03 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 4,
+                _ => unreachable!(),
+            };
+            idx += 1;
+            let data = &HID_REPORT_DESCRIPTOR[idx..idx + data_len];
+            idx += data_len;
+
+            let val: usize = match data_len {
+                0 => 0,
+                1 => data[0] as usize,
+                2 => u16::from_le_bytes([data[0], data[1]]) as usize,
+                4 => u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize,
+                _ => unreachable!(),
+            };
+
+            let item_type = (prefix >> 2) & 0x03;
+            let item_tag = (prefix >> 4) & 0x0F;
+
+            match (item_type, item_tag) {
+                // Global items
+                (1, 0x0) => usage_page = val as u16,
+                (1, 0x7) => report_size = val,
+                (1, 0x8) => report_id = val as u8,
+                (1, 0x9) => report_count = val,
+                // Local items
+                (2, 0x0) => local_usage = Some(val as u16),
+                // Main items reset local state
+                (0, 0xB) => {
+                    let usage = local_usage
+                        .take()
+                        .expect("feature report must declare a local Usage");
+                    assert!(
+                        seen_feature_usages.insert((usage_page, usage)),
+                        "duplicate feature Usage 0x{usage:02X} on UsagePage 0x{usage_page:04X}"
+                    );
+                    let prev = feature_caps
+                        .insert(report_id, (usage_page, usage, report_size, report_count));
+                    assert!(prev.is_none(), "duplicate feature ReportID 0x{report_id:02X}");
+                }
+                (0, _) => {
+                    local_usage = None;
+                }
+                _ => {}
+            }
+        }
+
+        // Sony libScePad (e.g. The Last of Us Part I) validates these exact HIDP_VALUE_CAPS
+        // tuples on Usage Page 0xFF00 to detect USB DualSense transport and modern calibration:
+        assert_eq!(feature_caps.get(&0x85), Some(&(0xFF00, 0x2D, 8, 0x02)));
+        assert_eq!(feature_caps.get(&0x20), Some(&(0xFF00, 0x26, 8, 0x3F)));
+        assert_eq!(feature_caps.get(&0x05), Some(&(0xFF00, 0x33, 8, 0x28)));
+        // Other standard DualSense USB Feature Report usages:
+        assert_eq!(feature_caps.get(&0x08), Some(&(0xFF00, 0x34, 8, 0x2F)));
+        assert_eq!(feature_caps.get(&0x09), Some(&(0xFF00, 0x24, 8, 0x13)));
     }
 
     #[test]
@@ -343,7 +518,10 @@ mod tests {
             .chunks_exact(2)
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
-        assert_eq!(String::from_utf16(&mfg_u16).unwrap(), "DSMaster");
+        assert_eq!(
+            String::from_utf16(&mfg_u16).unwrap(),
+            "Sony Interactive Entertainment"
+        );
 
         let prod = build_string_descriptor(2, "DSMASTER-VDS-01").unwrap();
         let prod_u16: Vec<u16> = prod[2..]
@@ -352,7 +530,7 @@ mod tests {
             .collect();
         assert_eq!(
             String::from_utf16(&prod_u16).unwrap(),
-            "Virtual DualSense Controller"
+            "DualSense Wireless Controller"
         );
 
         let ser = build_string_descriptor(3, "DSMASTER-VDS-01").unwrap();
