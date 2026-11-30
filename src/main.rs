@@ -38,6 +38,7 @@ fn main() {
         return;
     };
 
+    tray::init_app_user_model_id();
     updater::cleanup_old_binary();
 
     let vigem_available = is_vigem_installed();

@@ -5,7 +5,7 @@
 ;   iscc /DAppVersion=0.2.1 /DAppTag=v0.2.1 /DExePath=D:\DSMaster\target\release\dsmaster.exe /DOutputDir=D:\DSMaster\dist installer\dsmaster.iss
 
 #ifndef AppVersion
-  #define AppVersion "0.3.2"
+  #define AppVersion "0.3.3"
 #endif
 #ifndef AppTag
   #define AppTag "v" + AppVersion
@@ -57,8 +57,8 @@ Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\DSMaster"; Filename: "{app}\dsmaster.exe"; Tasks: startmenuicon
-Name: "{autodesktop}\DSMaster"; Filename: "{app}\dsmaster.exe"; Tasks: desktopicon
+Name: "{autoprograms}\DSMaster"; Filename: "{app}\dsmaster.exe"; AppUserModelID: "DSMaster.App"; Tasks: startmenuicon
+Name: "{autodesktop}\DSMaster"; Filename: "{app}\dsmaster.exe"; AppUserModelID: "DSMaster.App"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\dsmaster.exe"; Description: "Launch DSMaster"; Flags: nowait postinstall skipifsilent

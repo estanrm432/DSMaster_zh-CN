@@ -21,6 +21,7 @@ use windows::Win32::System::Threading::{
 };
 
 use super::driver::DEFAULT_USBIP_PORT;
+use crate::emu::audio_device::{SharedAudioBridge, db_q8_to_linear};
 use crate::protocol::constants::{
     DS_FEATURE_REPORT_CALIBRATION, DS_INPUT_REPORT_USB_SIZE, DS_OUTPUT_REPORT_USB,
     DS_OUTPUT_REPORT_USB_MIN_SIZE, DUALSENSE_PID, FEATURE_REPORT_FIRMWARE_ID,
@@ -75,6 +76,9 @@ pub struct VirtualDualSenseConfig {
     pub virtual_mac: [u8; 6],
     /// USB string serial number (must carry `VIRTUAL_SERIAL_PREFIX` for self-exclusion).
     pub serial_tag: String,
+    /// Optional shared Bluetooth audio bridge wired to the composite UAC 1.0 audio interfaces
+    /// (`MI_00..MI_02`) so Windows sees only one DualSense audio device on Bluetooth.
+    pub audio_bridge: Option<Arc<SharedAudioBridge>>,
 }
 
 impl Default for VirtualDualSenseConfig {
@@ -84,6 +88,7 @@ impl Default for VirtualDualSenseConfig {
             // Locally-administered unicast MAC ("DSM\0\x01").
             virtual_mac: [0x02, 0x44, 0x53, 0x4D, 0x00, 0x01],
             serial_tag: format!("{VIRTUAL_SERIAL_PREFIX}-01"),
+            audio_bridge: None,
         }
     }
 }
@@ -328,6 +333,11 @@ impl VirtualDualSenseSlot {
         self.in_pipe.lock().pending.clear();
         self.iso_out_pending.lock().clear();
         self.iso_in_pending.lock().clear();
+        if let Some(br) = self.config.audio_bridge.as_ref() {
+            br.speaker_endpoint_open.store(false, Ordering::Release);
+            br.clear_speaker();
+            br.mic_endpoint_open.store(false, Ordering::Release);
+        }
         if let Some(stream) = self.writer.lock().take() {
             let _ = stream.shutdown(Shutdown::Both);
         }
@@ -462,9 +472,21 @@ impl VirtualDualSenseSlot {
                 0x0B => {
                     let iface = (w_index & 0xFF) as usize;
                     let alt = (w_value & 0xFF) as u8;
-                    let mut ctl = self.control.lock();
-                    if iface < ctl.alt_settings.len() {
-                        ctl.alt_settings[iface] = alt;
+                    {
+                        let mut ctl = self.control.lock();
+                        if iface < ctl.alt_settings.len() {
+                            ctl.alt_settings[iface] = alt;
+                        }
+                    }
+                    if let Some(br) = self.config.audio_bridge.as_ref() {
+                        if iface == 1 {
+                            br.speaker_endpoint_open.store(alt == 1, Ordering::Release);
+                            if alt == 0 {
+                                br.clear_speaker();
+                            }
+                        } else if iface == 2 {
+                            br.mic_endpoint_open.store(alt == 1, Ordering::Release);
+                        }
                     }
                     (0, 0, Vec::new())
                 }
@@ -1000,9 +1022,25 @@ fn run_urb_loop(stream: &mut TcpStream, slot: &VirtualDualSenseSlot, shared: &Se
                     }
                     // Isochronous OUT EP 0x01 (4ch 48kHz Speaker/Haptics)
                     (EP_ISO_OUT, USBIP_DIR_OUT) if !packets.is_empty() => {
-                        for pkt in &mut packets {
-                            pkt.actual_length = pkt.length;
-                            pkt.status = 0;
+                        if let Some(br) = slot.config.audio_bridge.as_ref() {
+                            let (gain, muted) = {
+                                let ctl = slot.control.lock();
+                                (db_q8_to_linear(ctl.spk_vol_q8), ctl.spk_mute)
+                            };
+                            for pkt in &mut packets {
+                                let start = pkt.offset as usize;
+                                let end = start.saturating_add(pkt.length as usize);
+                                if end <= out_buf.len() {
+                                    br.push_speaker_i16_quad(&out_buf[start..end], gain, muted);
+                                }
+                                pkt.actual_length = pkt.length;
+                                pkt.status = 0;
+                            }
+                        } else {
+                            for pkt in &mut packets {
+                                pkt.actual_length = pkt.length;
+                                pkt.status = 0;
+                            }
                         }
                         let now = Instant::now();
                         if out_clock < now {
@@ -1208,8 +1246,16 @@ fn iso_pacer_loop(
                 pkt.status = 0;
                 total_bytes += aligned as usize;
             }
-            silence_buf.clear();
-            silence_buf.resize(total_bytes, 0);
+            if let Some(br) = slot.config.audio_bridge.as_ref() {
+                let (gain, muted) = {
+                    let ctl = slot.control.lock();
+                    (db_q8_to_linear(ctl.mic_vol_q8), ctl.mic_mute)
+                };
+                br.pull_mic_i16_stereo(total_bytes / 4, gain, muted, &mut silence_buf);
+            } else {
+                silence_buf.clear();
+                silence_buf.resize(total_bytes, 0);
+            }
             if send_ret_submit_iso_locked(
                 &slot,
                 urb.seqnum,
@@ -1509,6 +1555,7 @@ mod tests {
             raw_calibration_05: None,
             virtual_mac: [0x02, 0x44, 0x53, 0x4D, 0x00, 0x07],
             serial_tag: format!("{VIRTUAL_SERIAL_PREFIX}-99"),
+            audio_bridge: None,
         };
         let slot = server.add_slot(cfg.clone());
 
@@ -1969,5 +2016,113 @@ mod tests {
             ]),
             0
         );
+    }
+
+    #[test]
+    fn usbip_composite_audio_bridges_quad_out_and_stereo_mic_in() {
+        let bridge = Arc::new(SharedAudioBridge::new());
+        let server = UsbipServer::bind(0).unwrap();
+        let slot = server.add_slot(VirtualDualSenseConfig {
+            audio_bridge: Some(Arc::clone(&bridge)),
+            ..Default::default()
+        });
+
+        let mut client = connect_client(server.port());
+        assert_eq!(import_bus_id(&mut client, slot.bus_id()), 0);
+
+        // Open Speaker (iface 1) and Mic (iface 2) streaming alt settings.
+        for (seq, iface) in [(1u32, 1u8), (2u32, 2u8)] {
+            send_cmd_submit(
+                &mut client,
+                seq,
+                slot.dev_id(),
+                USBIP_DIR_OUT,
+                0,
+                0,
+                [0x01, 0x0B, 1, 0, iface, 0, 0, 0],
+                &[],
+            );
+            let (_, st, _, _) = read_ret_submit(&mut client, false);
+            assert_eq!(st, 0);
+        }
+        assert!(bridge.speaker_endpoint_open.load(Ordering::Acquire));
+        assert!(bridge.mic_endpoint_open.load(Ordering::Acquire));
+
+        // ISO OUT: 48 quad frames (384 bytes): FL=+0.5, FR=-0.5, RL=+0.25, RR=-0.25
+        let mut iso_out = Vec::with_capacity(USBIP_HEADER_SIZE + 384 + 16);
+        let mut hdr = [0u8; USBIP_HEADER_SIZE];
+        hdr[0..4].copy_from_slice(&USBIP_CMD_SUBMIT.to_be_bytes());
+        hdr[4..8].copy_from_slice(&10u32.to_be_bytes());
+        hdr[8..12].copy_from_slice(&slot.dev_id().to_be_bytes());
+        hdr[12..16].copy_from_slice(&USBIP_DIR_OUT.to_be_bytes());
+        hdr[16..20].copy_from_slice(&EP_ISO_OUT.to_be_bytes());
+        hdr[24..28].copy_from_slice(&384u32.to_be_bytes());
+        hdr[32..36].copy_from_slice(&1u32.to_be_bytes());
+        iso_out.extend_from_slice(&hdr);
+        for _ in 0..48 {
+            iso_out.extend_from_slice(&16384_i16.to_le_bytes()); // FL
+            iso_out.extend_from_slice(&(-16384_i16).to_le_bytes()); // FR
+            iso_out.extend_from_slice(&8192_i16.to_le_bytes()); // RL
+            iso_out.extend_from_slice(&(-8192_i16).to_le_bytes()); // RR
+        }
+        IsoPacketDesc {
+            offset: 0,
+            length: 384,
+            actual_length: 0,
+            status: 0,
+        }
+        .write_be_bytes(&mut iso_out);
+        client.write_all(&iso_out).unwrap();
+        let mut ret_out = [0u8; USBIP_HEADER_SIZE + 16];
+        client.read_exact(&mut ret_out).unwrap();
+        assert_eq!(bridge.speaker_ring.lock().len(), 48);
+        assert_eq!(bridge.haptics_ring.lock().len(), 48);
+        let (fl, fr) = bridge.speaker_ring.lock()[0];
+        assert!((fl - 0.5).abs() < 1e-3 && (fr + 0.5).abs() < 1e-3);
+        let (rl, rr) = bridge.haptics_ring.lock()[0];
+        assert!((rl - 0.25).abs() < 1e-3 && (rr + 0.25).abs() < 1e-3);
+
+        // ISO IN: push 48 mono mic samples -> read 192 bytes (48 duplicated stereo frames)
+        bridge.push_mic_mono_f32(&vec![0.5_f32; 48]);
+        let mut iso_in = Vec::with_capacity(USBIP_HEADER_SIZE + 16);
+        let mut in_hdr = [0u8; USBIP_HEADER_SIZE];
+        in_hdr[0..4].copy_from_slice(&USBIP_CMD_SUBMIT.to_be_bytes());
+        in_hdr[4..8].copy_from_slice(&11u32.to_be_bytes());
+        in_hdr[8..12].copy_from_slice(&slot.dev_id().to_be_bytes());
+        in_hdr[12..16].copy_from_slice(&USBIP_DIR_IN.to_be_bytes());
+        in_hdr[16..20].copy_from_slice(&EP_ISO_IN.to_be_bytes());
+        in_hdr[24..28].copy_from_slice(&192u32.to_be_bytes());
+        in_hdr[32..36].copy_from_slice(&1u32.to_be_bytes());
+        iso_in.extend_from_slice(&in_hdr);
+        IsoPacketDesc {
+            offset: 0,
+            length: 192,
+            actual_length: 0,
+            status: 0,
+        }
+        .write_be_bytes(&mut iso_in);
+        client.write_all(&iso_in).unwrap();
+        let mut ret_in = vec![0u8; USBIP_HEADER_SIZE + 192 + 16];
+        client.read_exact(&mut ret_in).unwrap();
+        let l0 = i16::from_le_bytes([ret_in[48], ret_in[49]]);
+        let r0 = i16::from_le_bytes([ret_in[50], ret_in[51]]);
+        assert!(l0 > 16000 && r0 == l0, "expected duplicated stereo mic samples, got ({l0}, {r0})");
+
+        // Close Speaker (iface 1 alt 0) clears ring and marks endpoint closed.
+        send_cmd_submit(
+            &mut client,
+            12,
+            slot.dev_id(),
+            USBIP_DIR_OUT,
+            0,
+            0,
+            [0x01, 0x0B, 0, 0, 1, 0, 0, 0],
+            &[],
+        );
+        let (_, st, _, _) = read_ret_submit(&mut client, false);
+        assert_eq!(st, 0);
+        assert!(!bridge.speaker_endpoint_open.load(Ordering::Acquire));
+        assert!(bridge.speaker_ring.lock().is_empty());
+        assert!(bridge.haptics_ring.lock().is_empty());
     }
 }

@@ -206,6 +206,23 @@ fn session_loop(
     }
     let mut last_bt_activate = Instant::now();
 
+    let (bt_audio_bridge, mut bt_audio_worker) = if info.transport == Transport::Bluetooth {
+        let bridge = Arc::new(SharedAudioBridge::new());
+        let worker = BtAudioWorkerHandle::spawn(
+            info.device_path.clone(),
+            info.output_report_len,
+            Arc::clone(&profile_swap),
+            bt_audio_test,
+            Arc::clone(&bridge),
+            Arc::clone(&cloak_enabled),
+        );
+        (Some(bridge), Some(worker))
+    } else {
+        (None, None)
+    };
+    let mut virtual_audio: Option<VirtualAudioDevice> = None;
+    let mut virtual_audio_attempted: Option<VirtualAudioMode> = None;
+
     let mut active_mode = EmulationMode::None;
     let mut target: Option<Box<dyn VirtualController>> = None;
     let initial_prof = *profile_swap.load_full();
@@ -215,6 +232,7 @@ fn session_loop(
         &backends,
         &info,
         device.raw_calibration_05(),
+        bt_audio_bridge.clone(),
         &mut active_mode,
         &mut target,
     );
@@ -279,23 +297,6 @@ fn session_loop(
     let mut last_bt_audio_hw: Option<(bool, u8, u8, BtAudioRoute, BtMicRoute, bool, bool)> = None;
     let mut last_dsx_gen: u64 = dsx_override.load().generation;
     let mut last_bt_disconnect_attempt: Option<Instant> = None;
-
-    let (bt_audio_bridge, mut bt_audio_worker) = if info.transport == Transport::Bluetooth {
-        let bridge = Arc::new(SharedAudioBridge::new());
-        let worker = BtAudioWorkerHandle::spawn(
-            info.device_path.clone(),
-            info.output_report_len,
-            Arc::clone(&profile_swap),
-            bt_audio_test,
-            Arc::clone(&bridge),
-            Arc::clone(&cloak_enabled),
-        );
-        (Some(bridge), Some(worker))
-    } else {
-        (None, None)
-    };
-    let mut virtual_audio: Option<VirtualAudioDevice> = None;
-    let mut virtual_audio_attempted: Option<VirtualAudioMode> = None;
 
     if initial_prof.override_lightbar
         || initial_prof.override_triggers
@@ -443,11 +444,16 @@ fn session_loop(
                         rumble_small = 0;
                         dirty_rumble = true;
                     }
+                    if prof.emulation == EmulationMode::DualSense {
+                        virtual_audio = None;
+                        virtual_audio_attempted = None;
+                    }
                     reconcile_target(
                         prof.emulation,
                         &backends,
                         &info,
                         device.raw_calibration_05(),
+                        bt_audio_bridge.clone(),
                         &mut active_mode,
                         &mut target,
                     );
@@ -540,6 +546,7 @@ fn session_loop(
                     &mut virtual_audio_attempted,
                     prof.virtual_speaker_device,
                     prof.virtual_mic_device,
+                    active_mode == EmulationMode::DualSense,
                 );
                 if let Some(b) = bt_audio_bridge.as_ref() {
                     b.headphone_connected
@@ -1084,6 +1091,7 @@ fn session_loop(
                     &mut virtual_audio_attempted,
                     prof.virtual_speaker_device,
                     prof.virtual_mic_device,
+                    active_mode == EmulationMode::DualSense,
                 );
                 if bt_any_audio {
                     let hp_connected = bt_audio_bridge
@@ -1300,10 +1308,20 @@ fn sync_virtual_audio(
     attempted: &mut Option<VirtualAudioMode>,
     speaker: bool,
     mic: bool,
+    dualsense_composite_active: bool,
 ) {
     let Some(br) = bridge.as_ref() else {
         return;
     };
+    // Virtual DualSense already exposes composite UAC 1.0 audio interfaces (MI_00..MI_02)
+    // backed by `bridge`, so never attach a second standalone `VirtualAudioDevice` alongside it.
+    if dualsense_composite_active {
+        if virtual_audio.is_some() {
+            *virtual_audio = None;
+        }
+        *attempted = None;
+        return;
+    }
     let desired = VirtualAudioMode::from_flags(speaker, mic);
     match desired {
         Some(mode) => {
@@ -1331,6 +1349,7 @@ fn sync_virtual_audio(
 fn build_virtual_dualsense_config(
     info: &DeviceInfo,
     raw_calibration_05: Option<[u8; DS_FEATURE_REPORT_CALIBRATION_SIZE]>,
+    audio_bridge: Option<Arc<SharedAudioBridge>>,
 ) -> VirtualDualSenseConfig {
     let seed = if !info.instance_id.is_empty() {
         info.instance_id.as_bytes()
@@ -1352,6 +1371,7 @@ fn build_virtual_dualsense_config(
         // Locally-administered unicast MAC ("DSM") + deterministic 16-bit controller tag.
         virtual_mac: [0x02, 0x44, 0x53, 0x4D, hi, lo],
         serial_tag: format!("{VIRTUAL_SERIAL_PREFIX}-{tag:04X}"),
+        audio_bridge,
     }
 }
 
@@ -1360,6 +1380,7 @@ fn reconcile_target(
     backends: &EmuBackends,
     info: &DeviceInfo,
     raw_calibration_05: Option<[u8; DS_FEATURE_REPORT_CALIBRATION_SIZE]>,
+    audio_bridge: Option<Arc<SharedAudioBridge>>,
     active: &mut EmulationMode,
     target: &mut Option<Box<dyn VirtualController>>,
 ) {
@@ -1394,7 +1415,7 @@ fn reconcile_target(
             }
         }
         EmulationMode::DualSense => {
-            let cfg = build_virtual_dualsense_config(info, raw_calibration_05);
+            let cfg = build_virtual_dualsense_config(info, raw_calibration_05, audio_bridge);
             match backends.spawn_dualsense(cfg) {
                 Ok(t) => {
                     *target = Some(t);

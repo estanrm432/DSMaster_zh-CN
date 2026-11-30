@@ -1,3 +1,5 @@
+use std::fs;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::thread::{self, JoinHandle};
@@ -6,14 +8,19 @@ use crossbeam_channel::{Sender, bounded};
 use parking_lot::Mutex;
 use tracing::warn;
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_CLASS_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE,
-    HWND, LPARAM, LRESULT, POINT, WPARAM,
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_CLASS_ALREADY_EXISTS, ERROR_SUCCESS, GetLastError,
+    HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, KEY_ENUMERATE_SUB_KEYS, KEY_QUERY_VALUE, KEY_SET_VALUE,
+    REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegEnumKeyExW,
+    RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIIF_WARNING, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIM_MODIFY, NOTIFYICONDATAW, SetCurrentProcessExplicitAppUserModelID, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
@@ -27,13 +34,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
     WM_SETICON, WNDCLASSW, WS_OVERLAPPED,
 };
-use windows::core::PCWSTR;
+use windows::core::{PCWSTR, PWSTR};
 
 use crate::emu::EmulationMode;
 
 const TRAY_CLASS_NAME: &str = "DSMasterTrayWindow";
 const SINGLE_INSTANCE_MUTEX: &str = "Local\\DSMaster_SingleInstance_v1";
 const TRAY_ICON_ID: u32 = 1;
+pub const APP_USER_MODEL_ID: &str = "DSMaster.App";
+const APP_DISPLAY_NAME: &str = "DSMaster";
 
 const WM_TRAY_ICON: u32 = WM_APP + 1;
 const WM_TRAY_UPDATE_TIP: u32 = WM_APP + 2;
@@ -50,6 +59,185 @@ const ID_QUIT: usize = 1006;
 
 fn to_wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn ensure_notification_icon_file() -> Option<PathBuf> {
+    let base = std::env::var_os("APPDATA")?;
+    let dir = PathBuf::from(base).join("DSMaster");
+    fs::create_dir_all(&dir).ok()?;
+    let path = dir.join("icon.ico");
+    let up_to_date = fs::metadata(&path)
+        .map(|m| m.len() == APP_ICON_BYTES.len() as u64)
+        .unwrap_or(false);
+    if !up_to_date {
+        fs::write(&path, APP_ICON_BYTES).ok()?;
+    }
+    Some(path)
+}
+
+fn set_reg_sz(hkey: HKEY, name: &str, value: &str) {
+    let val_name = to_wide_null(name);
+    let wide = to_wide_null(value);
+    let byte_len = wide.len() * std::mem::size_of::<u16>();
+    let bytes = unsafe { std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(), byte_len) };
+    unsafe {
+        let _ = RegSetValueExW(hkey, PCWSTR(val_name.as_ptr()), None, REG_SZ, Some(bytes));
+    }
+}
+
+fn register_app_user_model_id() {
+    let subkey = to_wide_null(&format!(
+        "Software\\Classes\\AppUserModelId\\{APP_USER_MODEL_ID}"
+    ));
+    let mut hkey = HKEY::default();
+    let status = unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            None,
+            PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,
+            None,
+            &mut hkey,
+            None,
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return;
+    }
+
+    set_reg_sz(hkey, "DisplayName", APP_DISPLAY_NAME);
+    if let Some(icon_path) = ensure_notification_icon_file() {
+        set_reg_sz(hkey, "IconUri", &icon_path.to_string_lossy());
+    }
+
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+}
+
+fn query_reg_sz(hkey: HKEY, name: &str) -> Option<String> {
+    let val_name = to_wide_null(name);
+    let mut ty = REG_VALUE_TYPE(0);
+    let mut byte_len: u32 = 0;
+    let status = unsafe {
+        RegQueryValueExW(
+            hkey,
+            PCWSTR(val_name.as_ptr()),
+            None,
+            Some(&mut ty),
+            None,
+            Some(&mut byte_len),
+        )
+    };
+    if status != ERROR_SUCCESS || ty != REG_SZ || byte_len == 0 || byte_len > 4096 {
+        return None;
+    }
+    let mut buf = vec![0u16; (byte_len as usize).div_ceil(2)];
+    let status = unsafe {
+        RegQueryValueExW(
+            hkey,
+            PCWSTR(val_name.as_ptr()),
+            None,
+            Some(&mut ty),
+            Some(buf.as_mut_ptr().cast::<u8>()),
+            Some(&mut byte_len),
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return None;
+    }
+    let units = (byte_len as usize) / 2;
+    let slice = &buf[..units.min(buf.len())];
+    let trimmed_len = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
+    String::from_utf16(&slice[..trimmed_len]).ok()
+}
+
+/// Updates any stale Explorer-generated `NotifyIconGeneratedAumid_*` cache entry
+/// whose `DisplayName` was previously recorded as `dsmaster.exe` (before PE
+/// VERSIONINFO / explicit AUMID existed) so Windows notifications immediately
+/// show `DSMaster`.
+fn refresh_cached_notify_icon_aumids() {
+    let root_path = to_wide_null("Software\\Classes\\AppUserModelId");
+    let mut root_key = HKEY::default();
+    let status = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(root_path.as_ptr()),
+            None,
+            KEY_ENUMERATE_SUB_KEYS,
+            &mut root_key,
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return;
+    }
+
+    let mut index = 0u32;
+    let mut name_buf = [0u16; 256];
+    loop {
+        let mut name_len = name_buf.len() as u32;
+        let enum_status = unsafe {
+            RegEnumKeyExW(
+                root_key,
+                index,
+                Some(PWSTR(name_buf.as_mut_ptr())),
+                &mut name_len,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        if enum_status != ERROR_SUCCESS {
+            break;
+        }
+        index = index.saturating_add(1);
+
+        let subkey_name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+        if !subkey_name.starts_with("NotifyIconGeneratedAumid_") {
+            continue;
+        }
+        let subkey_wide = to_wide_null(&subkey_name);
+        let mut sub_hkey = HKEY::default();
+        let open_status = unsafe {
+            RegOpenKeyExW(
+                root_key,
+                PCWSTR(subkey_wide.as_ptr()),
+                None,
+                KEY_QUERY_VALUE | KEY_SET_VALUE,
+                &mut sub_hkey,
+            )
+        };
+        if open_status != ERROR_SUCCESS {
+            continue;
+        }
+        if let Some(display_name) = query_reg_sz(sub_hkey, "DisplayName") {
+            if display_name.eq_ignore_ascii_case("dsmaster.exe") {
+                set_reg_sz(sub_hkey, "DisplayName", APP_DISPLAY_NAME);
+            }
+        }
+        unsafe {
+            let _ = RegCloseKey(sub_hkey);
+        }
+    }
+
+    unsafe {
+        let _ = RegCloseKey(root_key);
+    }
+}
+
+/// Registers DSMaster's explicit AppUserModelID and DisplayName so Windows
+/// notifications show "DSMaster" instead of falling back to "dsmaster.exe".
+/// Must be called early in `main()` before creating any windows or tray icons.
+pub fn init_app_user_model_id() {
+    register_app_user_model_id();
+    refresh_cached_notify_icon_aumids();
+    let aumid = to_wide_null(APP_USER_MODEL_ID);
+    if let Err(e) = unsafe { SetCurrentProcessExplicitAppUserModelID(PCWSTR(aumid.as_ptr())) } {
+        warn!("SetCurrentProcessExplicitAppUserModelID failed: {e}");
+    }
 }
 
 pub struct SingleInstanceGuard(HANDLE);

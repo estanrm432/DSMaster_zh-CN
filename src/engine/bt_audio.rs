@@ -665,6 +665,7 @@ fn bt_audio_worker_loop(
 
     let mut pull_512 = [0.0_f32; TICK_FRAMES * 2];
     let mut virt_spk_512 = [0.0_f32; TICK_FRAMES * 2];
+    let mut virt_hap_512 = [0.0_f32; TICK_FRAMES * 2];
     let mut spk_512 = [0.0_f32; TICK_FRAMES * 2];
     let mut hap_512 = [0.0_f32; TICK_FRAMES * 2];
     let mut spk_480 = [0.0_f32; OPUS_FRAME_SAMPLES * 2];
@@ -741,6 +742,7 @@ fn bt_audio_worker_loop(
                 wasapi = None;
                 ring.buf.clear();
             }
+            bridge.clear_speaker();
             telemetry.speaker_streaming.store(false, Ordering::Release);
             telemetry.haptics_streaming.store(false, Ordering::Release);
             telemetry.speaker_level.store(0, Ordering::Release);
@@ -848,6 +850,14 @@ fn bt_audio_worker_loop(
         } else {
             virt_spk_512.fill(0.0);
         }
+        let has_native_quad_haptics = if bridge.speaker_endpoint_open.load(Ordering::Acquire)
+            && (prof.bt_haptics_enabled || want_virt_spk)
+        {
+            bridge.pull_haptics_512(&mut virt_hap_512) && peak_u8(&virt_hap_512) > 1
+        } else {
+            virt_hap_512.fill(0.0);
+            false
+        };
 
         // Speaker path: virtual USB audio device (when enabled) + test chime
         let spk_vol = prof.bt_speaker_volume.clamp(0.0, 1.0);
@@ -870,8 +880,10 @@ fn bt_audio_worker_loop(
         let send_speaker = (want_virt_spk || chime_mixed)
             && last_spk_audible.is_some_and(|t| now.duration_since(t) <= SILENCE_HANGOVER);
 
-        // Haptics path (LPF on virtual speaker or WASAPI loopback, crisp direct mix for test pulse)
-        if prof.bt_haptics_enabled {
+        // Haptics path (native 4ch rear-channel haptics when present, otherwise LPF on virtual speaker or WASAPI loopback)
+        if has_native_quad_haptics {
+            hap_512.copy_from_slice(&virt_hap_512);
+        } else if prof.bt_haptics_enabled {
             let src_slice = if want_virt_spk && bridge.speaker_endpoint_open.load(Ordering::Acquire) {
                 &virt_spk_512
             } else {
@@ -892,7 +904,7 @@ fn bt_audio_worker_loop(
             hap_pulse = None;
         }
 
-        let hap_gain = if pulse_mixed && !prof.bt_haptics_enabled {
+        let hap_gain = if (pulse_mixed || has_native_quad_haptics) && !prof.bt_haptics_enabled {
             1.0
         } else {
             prof.bt_haptics_gain.clamp(0.0, 1.0)
@@ -901,7 +913,7 @@ fn bt_audio_worker_loop(
         if hap_signal {
             last_hap_audible = Some(now);
         }
-        let send_haptics = (prof.bt_haptics_enabled || pulse_mixed)
+        let send_haptics = (prof.bt_haptics_enabled || pulse_mixed || has_native_quad_haptics)
             && last_hap_audible.is_some_and(|t| now.duration_since(t) <= SILENCE_HANGOVER);
 
         let hap_peak = if send_haptics {

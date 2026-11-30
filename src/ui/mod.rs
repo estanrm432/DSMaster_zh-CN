@@ -2624,17 +2624,16 @@ impl DsMasterView {
         let connected = snap.is_some();
 
         // Card 1: Adaptive triggers
-        let mut l2_pills = div().flex().flex_wrap().items_center().gap_2().child(
-            div()
-                .w(px(24.0))
-                .text_size(px(13.0))
-                .font_family(FONT_MONO)
-                .text_color(color(TEXT_MUTED))
-                .child("L2"),
-        );
+        let mut l2_buttons = div()
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2();
         for preset in TriggerPreset::ALL {
             let active = profile.override_triggers && profile.left_trigger_preset == preset;
-            l2_pills = l2_pills.child(
+            l2_buttons = l2_buttons.child(
                 pill_button(
                     SharedString::from(format!("qs-l2-{}", preset.label())),
                     preset.label(),
@@ -2648,18 +2647,35 @@ impl DsMasterView {
                 })),
             );
         }
+        let l2_pills = div()
+            .w_full()
+            .flex()
+            .items_start()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(24.0))
+                    .h(px(32.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .text_size(px(13.0))
+                    .font_family(FONT_MONO)
+                    .text_color(color(TEXT_MUTED))
+                    .child("L2"),
+            )
+            .child(l2_buttons);
 
-        let mut r2_pills = div().flex().flex_wrap().items_center().gap_2().child(
-            div()
-                .w(px(24.0))
-                .text_size(px(13.0))
-                .font_family(FONT_MONO)
-                .text_color(color(TEXT_MUTED))
-                .child("R2"),
-        );
+        let mut r2_buttons = div()
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2();
         for preset in TriggerPreset::ALL {
             let active = profile.override_triggers && profile.right_trigger_preset == preset;
-            r2_pills = r2_pills.child(
+            r2_buttons = r2_buttons.child(
                 pill_button(
                     SharedString::from(format!("qs-r2-{}", preset.label())),
                     preset.label(),
@@ -2673,6 +2689,24 @@ impl DsMasterView {
                 })),
             );
         }
+        let r2_pills = div()
+            .w_full()
+            .flex()
+            .items_start()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(24.0))
+                    .h(px(32.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .text_size(px(13.0))
+                    .font_family(FONT_MONO)
+                    .text_color(color(TEXT_MUTED))
+                    .child("R2"),
+            )
+            .child(r2_buttons);
 
         let triggers_card = div()
             .flex()
@@ -2819,17 +2853,16 @@ impl DsMasterView {
             }),
         );
 
-        let mut mode_row = div().flex().flex_wrap().items_center().gap_2().child(
-            div()
-                .w(px(36.0))
-                .flex_shrink_0()
-                .text_size(px(13.0))
-                .text_color(color(TEXT_MUTED))
-                .child("Mode"),
-        );
+        let mut mode_buttons = div()
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2();
         for mode in LightbarMode::ALL {
             let active = profile.override_lightbar && profile.lightbar_mode == mode;
-            mode_row = mode_row.child(
+            mode_buttons = mode_buttons.child(
                 pill_button(
                     SharedString::from(format!("qs-lb-mode-{}", mode.label())),
                     mode.label(),
@@ -2843,6 +2876,23 @@ impl DsMasterView {
                 })),
             );
         }
+        let mode_row = div()
+            .w_full()
+            .flex()
+            .items_start()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(36.0))
+                    .h(px(32.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .text_size(px(13.0))
+                    .text_color(color(TEXT_MUTED))
+                    .child("Mode"),
+            )
+            .child(mode_buttons);
 
         let gyro_on = profile.gyro_mode != GyroAimMode::Off;
         let lighting_card = div()

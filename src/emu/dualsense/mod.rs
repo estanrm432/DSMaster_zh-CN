@@ -3,6 +3,7 @@
 pub mod driver;
 pub mod usbip;
 
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock, Weak};
 
 use parking_lot::Mutex;
@@ -11,6 +12,7 @@ use tracing::{debug, warn};
 pub use driver::is_usbip_win2_installed;
 pub use usbip::{UsbipServer, VirtualDualSenseConfig, VirtualDualSenseSlot};
 
+use crate::emu::audio_device::SharedAudioBridge;
 use crate::hid::enumerate::{register_virtual_serial, unregister_virtual_serial};
 use crate::protocol::constants::DS_INPUT_REPORT_USB_SIZE;
 use crate::protocol::output::ParsedOutputReport;
@@ -38,6 +40,7 @@ fn acquire_shared_server() -> Result<Arc<UsbipServer>, String> {
 pub struct UsbipDualSenseTarget {
     server: Arc<UsbipServer>,
     slot: Arc<VirtualDualSenseSlot>,
+    audio_bridge: Option<Arc<SharedAudioBridge>>,
     vhci_port: Option<u32>,
     serial_tag: String,
 }
@@ -55,6 +58,7 @@ impl UsbipDualSenseTarget {
 
         let server = acquire_shared_server()?;
         let serial_tag = config.serial_tag.clone();
+        let audio_bridge = config.audio_bridge.clone();
         let slot = server.add_slot(config);
 
         // Register virtual serial BEFORE attaching so DSMaster's hot-plug listener and
@@ -63,6 +67,9 @@ impl UsbipDualSenseTarget {
 
         match driver::attach_local(server.port(), slot.bus_id()) {
             Ok(vhci_port) => {
+                if let Some(br) = audio_bridge.as_ref() {
+                    br.virtual_audio_attached.store(true, Ordering::Release);
+                }
                 debug!(
                     tcp_port = server.port(),
                     bus_id = %slot.bus_id(),
@@ -73,6 +80,7 @@ impl UsbipDualSenseTarget {
                 Ok(Self {
                     server,
                     slot,
+                    audio_bridge,
                     vhci_port: Some(vhci_port),
                     serial_tag,
                 })
@@ -93,11 +101,13 @@ impl UsbipDualSenseTarget {
         config: VirtualDualSenseConfig,
     ) -> Self {
         let serial_tag = config.serial_tag.clone();
+        let audio_bridge = config.audio_bridge.clone();
         let slot = server.add_slot(config);
         register_virtual_serial(&serial_tag);
         Self {
             server,
             slot,
+            audio_bridge,
             vhci_port: None,
             serial_tag,
         }
@@ -141,6 +151,9 @@ impl Drop for UsbipDualSenseTarget {
             if let Err(e) = driver::detach_port(port) {
                 warn!(vhci_port = port, err = %e, "failed to detach usbip-win2 port on drop");
             }
+        }
+        if let Some(br) = self.audio_bridge.as_ref() {
+            br.virtual_audio_attached.store(false, Ordering::Release);
         }
         self.server.remove_slot(self.slot.bus_id());
         unregister_virtual_serial(&self.serial_tag);

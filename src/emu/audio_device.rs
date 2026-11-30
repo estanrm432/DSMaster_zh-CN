@@ -176,6 +176,7 @@ const MIC_TRIM_TARGET: usize = 960;
 /// Thread-safe audio bridge shared between the virtual USB/IP audio device and the Bluetooth worker.
 pub struct SharedAudioBridge {
     pub speaker_ring: Mutex<VecDeque<(f32, f32)>>,
+    pub haptics_ring: Mutex<VecDeque<(f32, f32)>>,
     pub mic_ring: Mutex<VecDeque<f32>>,
     pub mic_opus_tx: Sender<[u8; DS_BT_MIC_OPUS_BYTES]>,
     pub mic_opus_rx: Receiver<[u8; DS_BT_MIC_OPUS_BYTES]>,
@@ -184,6 +185,26 @@ pub struct SharedAudioBridge {
     pub virtual_audio_attached: AtomicBool,
     pub headphone_connected: AtomicBool,
     speaker_primed: AtomicBool,
+    haptics_primed: AtomicBool,
+}
+
+impl std::fmt::Debug for SharedAudioBridge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SharedAudioBridge")
+            .field(
+                "speaker_endpoint_open",
+                &self.speaker_endpoint_open.load(Ordering::Relaxed),
+            )
+            .field(
+                "mic_endpoint_open",
+                &self.mic_endpoint_open.load(Ordering::Relaxed),
+            )
+            .field(
+                "virtual_audio_attached",
+                &self.virtual_audio_attached.load(Ordering::Relaxed),
+            )
+            .finish()
+    }
 }
 
 impl SharedAudioBridge {
@@ -191,6 +212,7 @@ impl SharedAudioBridge {
         let (mic_opus_tx, mic_opus_rx) = bounded(32);
         Self {
             speaker_ring: Mutex::new(VecDeque::with_capacity(RING_CAP_FRAMES)),
+            haptics_ring: Mutex::new(VecDeque::with_capacity(RING_CAP_FRAMES)),
             mic_ring: Mutex::new(VecDeque::with_capacity(RING_CAP_FRAMES)),
             mic_opus_tx,
             mic_opus_rx,
@@ -199,12 +221,15 @@ impl SharedAudioBridge {
             virtual_audio_attached: AtomicBool::new(false),
             headphone_connected: AtomicBool::new(false),
             speaker_primed: AtomicBool::new(false),
+            haptics_primed: AtomicBool::new(false),
         }
     }
 
     pub fn clear_speaker(&self) {
         self.speaker_ring.lock().clear();
         self.speaker_primed.store(false, Ordering::Release);
+        self.haptics_ring.lock().clear();
+        self.haptics_primed.store(false, Ordering::Release);
     }
 
     pub fn push_speaker_i16_stereo(&self, bytes: &[u8], gain: f32, muted: bool) {
@@ -221,6 +246,36 @@ impl SharedAudioBridge {
         if ring.len() > RING_LAG_LIMIT {
             let drop_n = ring.len() - SPEAKER_TRIM_TARGET;
             ring.drain(..drop_n);
+        }
+    }
+
+    /// Pushes 4-channel 16-bit LE Quadraphonic DualSense PCM (`[FL, FR, RL, RR]`, 8 bytes/frame):
+    /// Front L/R feeds `speaker_ring`; Rear L/R feeds `haptics_ring` for native DualSense haptics.
+    pub fn push_speaker_i16_quad(&self, bytes: &[u8], gain: f32, muted: bool) {
+        let scale = if muted { 0.0 } else { gain } / 32768.0;
+        let mut spk_ring = self.speaker_ring.lock();
+        let mut hap_ring = self.haptics_ring.lock();
+        for frame in bytes.chunks_exact(8) {
+            let fl = i16::from_le_bytes([frame[0], frame[1]]) as f32 * scale;
+            let fr = i16::from_le_bytes([frame[2], frame[3]]) as f32 * scale;
+            let rl = i16::from_le_bytes([frame[4], frame[5]]) as f32 * scale;
+            let rr = i16::from_le_bytes([frame[6], frame[7]]) as f32 * scale;
+            if spk_ring.len() >= RING_CAP_FRAMES {
+                spk_ring.pop_front();
+            }
+            spk_ring.push_back((fl.clamp(-1.0, 1.0), fr.clamp(-1.0, 1.0)));
+            if hap_ring.len() >= RING_CAP_FRAMES {
+                hap_ring.pop_front();
+            }
+            hap_ring.push_back((rl.clamp(-1.0, 1.0), rr.clamp(-1.0, 1.0)));
+        }
+        if spk_ring.len() > RING_LAG_LIMIT {
+            let drop_n = spk_ring.len() - SPEAKER_TRIM_TARGET;
+            spk_ring.drain(..drop_n);
+        }
+        if hap_ring.len() > RING_LAG_LIMIT {
+            let drop_n = hap_ring.len() - SPEAKER_TRIM_TARGET;
+            hap_ring.drain(..drop_n);
         }
     }
 
@@ -247,6 +302,33 @@ impl SharedAudioBridge {
         if avail < 512 {
             out[avail * 2..].fill(0.0);
             self.speaker_primed.store(false, Ordering::Release);
+        }
+        true
+    }
+
+    pub fn pull_haptics_512(&self, out: &mut [f32; 512 * 2]) -> bool {
+        let mut ring = self.haptics_ring.lock();
+        if !self.haptics_primed.load(Ordering::Acquire) {
+            if ring.len() < SPEAKER_PREBUFFER_FRAMES {
+                out.fill(0.0);
+                return false;
+            }
+            self.haptics_primed.store(true, Ordering::Release);
+        }
+        if ring.is_empty() {
+            self.haptics_primed.store(false, Ordering::Release);
+            out.fill(0.0);
+            return false;
+        }
+        let avail = ring.len().min(512);
+        for i in 0..avail {
+            let (l, r) = ring.pop_front().unwrap_or((0.0, 0.0));
+            out[i * 2] = l;
+            out[i * 2 + 1] = r;
+        }
+        if avail < 512 {
+            out[avail * 2..].fill(0.0);
+            self.haptics_primed.store(false, Ordering::Release);
         }
         true
     }
@@ -280,6 +362,28 @@ impl SharedAudioBridge {
             let s = ring.pop_front().unwrap_or(0.0);
             let pcm = (s * scale).round().clamp(-32768.0, 32767.0) as i16;
             out_bytes.extend_from_slice(&pcm.to_le_bytes());
+        }
+    }
+
+    /// Pulls `frame_count` mono mic samples and duplicates each into a 2-channel 16-bit LE frame
+    /// (`4 * frame_count` bytes) for the composite DualSense UAC 1.0 2ch AudioStreaming IN pipe.
+    pub fn pull_mic_i16_stereo(
+        &self,
+        frame_count: usize,
+        gain: f32,
+        muted: bool,
+        out_bytes: &mut Vec<u8>,
+    ) {
+        out_bytes.clear();
+        out_bytes.reserve(frame_count * 4);
+        let mut ring = self.mic_ring.lock();
+        let scale = if muted { 0.0 } else { gain } * 32767.0;
+        for _ in 0..frame_count {
+            let s = ring.pop_front().unwrap_or(0.0);
+            let pcm = (s * scale).round().clamp(-32768.0, 32767.0) as i16;
+            let le = pcm.to_le_bytes();
+            out_bytes.extend_from_slice(&le);
+            out_bytes.extend_from_slice(&le);
         }
     }
 }
@@ -503,7 +607,7 @@ fn encode_utf16_string(s: &str) -> Vec<u8> {
 }
 
 #[inline]
-fn db_q8_to_linear(vol_q8: i16) -> f32 {
+pub(crate) fn db_q8_to_linear(vol_q8: i16) -> f32 {
     if vol_q8 <= -0x4000 {
         return 0.0;
     }
