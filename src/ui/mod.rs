@@ -823,6 +823,7 @@ impl DsMasterView {
             connected_count,
             battery_percent,
             battery_charging,
+            separate_battery_icon: self.config.separate_battery_tray_icon,
         }
     }
 
@@ -6977,6 +6978,7 @@ impl DsMasterView {
     fn render_settings_page(&self, cx: &mut Context<Self>) -> Div {
         let bg_on = self.config.work_in_background;
         let start_min_on = self.config.start_minimized;
+        let sep_batt_tray_on = self.config.separate_battery_tray_icon;
         let startup_on = self.run_at_startup;
         let all_drivers_ok =
             self.vigem_available && self.hidhide_available && self.vds_available;
@@ -7032,6 +7034,17 @@ impl DsMasterView {
                                 this.commit_config(cx);
                             },
                         )),
+                    ))
+                    .child(setting_row(
+                        "Separate battery tray icon",
+                        "Show the live battery as a separate tray icon only while a controller is connected (pin it once to auto-hide when disconnected)",
+                        toggle_switch("set-sep-batt-tray-sw", sep_batt_tray_on).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.config.separate_battery_tray_icon =
+                                    !this.config.separate_battery_tray_icon;
+                                this.commit_config(cx);
+                            }),
+                        ),
                     ))
                     .child(setting_row(
                         "Launch at Windows startup",

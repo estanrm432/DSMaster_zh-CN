@@ -35,6 +35,8 @@ pub struct AppConfig {
     #[serde(default = "default_true")]
     pub work_in_background: bool,
     pub start_minimized: bool,
+    #[serde(default)]
+    pub separate_battery_tray_icon: bool,
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
     #[serde(default = "default_true")]
@@ -64,6 +66,7 @@ impl Default for AppConfig {
             auto_switch_profiles: true,
             work_in_background: true,
             start_minimized: false,
+            separate_battery_tray_icon: false,
             auto_check_updates: true,
             notifications_enabled: true,
             notify_connect_disconnect: true,

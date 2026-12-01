@@ -41,6 +41,7 @@ use crate::emu::EmulationMode;
 const TRAY_CLASS_NAME: &str = "DSMasterTrayWindow";
 const SINGLE_INSTANCE_MUTEX: &str = "Local\\DSMaster_SingleInstance_v1";
 const TRAY_ICON_ID: u32 = 1;
+const BATTERY_TRAY_ICON_ID: u32 = 2;
 pub const APP_USER_MODEL_ID: &str = "DSMaster.App";
 const APP_DISPLAY_NAME: &str = "DSMaster";
 
@@ -301,6 +302,7 @@ pub struct TrayState {
     pub connected_count: usize,
     pub battery_percent: Option<u8>,
     pub battery_charging: bool,
+    pub separate_battery_icon: bool,
 }
 
 impl TrayState {
@@ -353,8 +355,10 @@ struct TrayWindowCtx {
     tx: Sender<TrayAction>,
     state: Arc<Mutex<TrayState>>,
     pending_notifications: Arc<Mutex<Vec<PendingNotification>>>,
-    hicon: HICON,
-    icon_key: Option<(Option<u8>, bool)>,
+    app_hicon: HICON,
+    battery_hicon: Option<HICON>,
+    battery_icon_key: Option<(Option<u8>, bool)>,
+    battery_icon_added: bool,
     taskbar_created_msg: u32,
 }
 
@@ -493,16 +497,8 @@ fn run_tray_loop(
         }
     };
 
-    let initial_icon_key = {
-        let st = state.lock();
-        if st.connected_count == 0 {
-            (None, false)
-        } else {
-            (st.battery_percent, st.battery_charging)
-        }
-    };
-    let Some(hicon) = create_battery_tray_icon(initial_icon_key.0, initial_icon_key.1)
-        .or_else(create_tray_icon)
+    let Some(app_hicon) = create_tray_icon()
+        .or_else(|| create_battery_tray_icon(None, false))
     else {
         unsafe {
             let _ = DestroyWindow(hwnd);
@@ -518,8 +514,10 @@ fn run_tray_loop(
         tx,
         state: Arc::clone(&state),
         pending_notifications,
-        hicon,
-        icon_key: Some(initial_icon_key),
+        app_hicon,
+        battery_hicon: None,
+        battery_icon_key: None,
+        battery_icon_added: false,
         taskbar_created_msg,
     });
     let ctx_ptr = Box::into_raw(ctx_box);
@@ -527,9 +525,11 @@ fn run_tray_loop(
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, ctx_ptr as isize);
     }
 
-    let initial_tip = state.lock().tooltip();
-    if !add_tray_icon(hwnd, hicon, &initial_tip) {
-        warn!("Shell_NotifyIconW(NIM_ADD) failed for system tray icon");
+    {
+        let ctx = unsafe { &mut *ctx_ptr };
+        if !sync_tray_icons(hwnd, ctx, true) {
+            warn!("Shell_NotifyIconW(NIM_ADD) failed for system tray icon");
+        }
     }
 
     msg_hwnd.store(hwnd.0 as isize, Ordering::Release);
@@ -544,12 +544,77 @@ fn run_tray_loop(
     }
 
     msg_hwnd.store(0, Ordering::Release);
-    remove_tray_icon(hwnd);
+    remove_tray_icon(hwnd, TRAY_ICON_ID);
     unsafe {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         let ctx = Box::from_raw(ctx_ptr);
-        let _ = DestroyIcon(ctx.hicon);
+        if ctx.battery_icon_added {
+            remove_tray_icon(hwnd, BATTERY_TRAY_ICON_ID);
+        }
+        let _ = DestroyIcon(ctx.app_hicon);
+        if let Some(bh) = ctx.battery_hicon {
+            let _ = DestroyIcon(bh);
+        }
     }
+}
+
+fn sync_tray_icons(hwnd: HWND, ctx: &mut TrayWindowCtx, add_main: bool) -> bool {
+    let (tip, separate, connected, battery_key) = {
+        let st = ctx.state.lock();
+        let connected = st.connected_count > 0;
+        let key = if connected {
+            (st.battery_percent, st.battery_charging)
+        } else {
+            (None, false)
+        };
+        (st.tooltip(), st.separate_battery_icon, connected, key)
+    };
+
+    let mut old_battery_icon = None;
+    let need_battery_hicon = !separate || connected;
+    if need_battery_hicon
+        && (ctx.battery_icon_key != Some(battery_key) || ctx.battery_hicon.is_none())
+    {
+        if let Some(new_icon) = create_battery_tray_icon(battery_key.0, battery_key.1) {
+            old_battery_icon = ctx.battery_hicon.replace(new_icon);
+            ctx.battery_icon_key = Some(battery_key);
+        }
+    }
+
+    let main_hicon = if separate {
+        ctx.app_hicon
+    } else {
+        ctx.battery_hicon.unwrap_or(ctx.app_hicon)
+    };
+    let main_ok = if add_main {
+        add_tray_icon(hwnd, TRAY_ICON_ID, main_hicon, &tip)
+    } else {
+        update_tray_tip(hwnd, TRAY_ICON_ID, main_hicon, &tip);
+        true
+    };
+
+    let want_battery_icon = separate && connected;
+    if want_battery_icon {
+        let batt_hicon = ctx.battery_hicon.unwrap_or(ctx.app_hicon);
+        if !ctx.battery_icon_added || add_main {
+            if add_tray_icon(hwnd, BATTERY_TRAY_ICON_ID, batt_hicon, &tip) {
+                ctx.battery_icon_added = true;
+            }
+        } else {
+            update_tray_tip(hwnd, BATTERY_TRAY_ICON_ID, batt_hicon, &tip);
+        }
+    } else if ctx.battery_icon_added {
+        remove_tray_icon(hwnd, BATTERY_TRAY_ICON_ID);
+        ctx.battery_icon_added = false;
+    }
+
+    if let Some(prev) = old_battery_icon {
+        unsafe {
+            let _ = DestroyIcon(prev);
+        }
+    }
+
+    main_ok
 }
 
 unsafe extern "system" fn tray_wnd_proc(
@@ -576,29 +641,7 @@ unsafe extern "system" fn tray_wnd_proc(
                 return LRESULT(0);
             }
             WM_TRAY_UPDATE_TIP => {
-                let (tip, next_key) = {
-                    let st = ctx.state.lock();
-                    let key = if st.connected_count == 0 {
-                        (None, false)
-                    } else {
-                        (st.battery_percent, st.battery_charging)
-                    };
-                    (st.tooltip(), key)
-                };
-                let mut old_icon = None;
-                if ctx.icon_key != Some(next_key) {
-                    if let Some(new_icon) = create_battery_tray_icon(next_key.0, next_key.1) {
-                        old_icon = Some(ctx.hicon);
-                        ctx.hicon = new_icon;
-                        ctx.icon_key = Some(next_key);
-                    }
-                }
-                update_tray_tip(hwnd, ctx.hicon, &tip);
-                if let Some(prev) = old_icon {
-                    unsafe {
-                        let _ = DestroyIcon(prev);
-                    }
-                }
+                let _ = sync_tray_icons(hwnd, ctx, false);
                 return LRESULT(0);
             }
             WM_TRAY_NOTIFY => {
@@ -606,14 +649,19 @@ unsafe extern "system" fn tray_wnd_proc(
                     let mut q = ctx.pending_notifications.lock();
                     std::mem::take(&mut *q)
                 };
+                let separate = ctx.state.lock().separate_battery_icon;
+                let notif_icon = if separate {
+                    ctx.app_hicon
+                } else {
+                    ctx.battery_hicon.unwrap_or(ctx.app_hicon)
+                };
                 for item in batch {
-                    send_tray_notification(hwnd, ctx.hicon, &item.title, &item.body, item.warning);
+                    send_tray_notification(hwnd, notif_icon, &item.title, &item.body, item.warning);
                 }
                 return LRESULT(0);
             }
             m if ctx.taskbar_created_msg != 0 && m == ctx.taskbar_created_msg => {
-                let tip = ctx.state.lock().tooltip();
-                let _ = add_tray_icon(hwnd, ctx.hicon, &tip);
+                let _ = sync_tray_icons(hwnd, ctx, true);
                 return LRESULT(0);
             }
             _ => {}
@@ -663,11 +711,11 @@ fn send_tray_notification(hwnd: HWND, hicon: HICON, title: &str, body: &str, war
     }
 }
 
-fn add_tray_icon(hwnd: HWND, hicon: HICON, tip: &str) -> bool {
+fn add_tray_icon(hwnd: HWND, id: u32, hicon: HICON, tip: &str) -> bool {
     let mut nid = NOTIFYICONDATAW {
         cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: hwnd,
-        uID: TRAY_ICON_ID,
+        uID: id,
         uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
         uCallbackMessage: WM_TRAY_ICON,
         hIcon: hicon,
@@ -677,11 +725,11 @@ fn add_tray_icon(hwnd: HWND, hicon: HICON, tip: &str) -> bool {
     unsafe { Shell_NotifyIconW(NIM_ADD, &nid) }.as_bool()
 }
 
-fn update_tray_tip(hwnd: HWND, hicon: HICON, tip: &str) {
+fn update_tray_tip(hwnd: HWND, id: u32, hicon: HICON, tip: &str) {
     let mut nid = NOTIFYICONDATAW {
         cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: hwnd,
-        uID: TRAY_ICON_ID,
+        uID: id,
         uFlags: NIF_ICON | NIF_TIP,
         hIcon: hicon,
         ..Default::default()
@@ -692,11 +740,11 @@ fn update_tray_tip(hwnd: HWND, hicon: HICON, tip: &str) {
     }
 }
 
-fn remove_tray_icon(hwnd: HWND) {
+fn remove_tray_icon(hwnd: HWND, id: u32) {
     let nid = NOTIFYICONDATAW {
         cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: hwnd,
-        uID: TRAY_ICON_ID,
+        uID: id,
         ..Default::default()
     };
     unsafe {
@@ -1117,6 +1165,7 @@ mod tests {
             connected_count: 2,
             battery_percent: Some(65),
             battery_charging: true,
+            separate_battery_icon: false,
         };
         let tip = state.tooltip();
         assert!(tip.encode_utf16().count() <= 127);
