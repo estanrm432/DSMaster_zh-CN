@@ -76,6 +76,12 @@ impl TestRumbleSignal {
 
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 
+/// On Windows, a paired Bluetooth HID gamepad device node often stays `Present` (`Status: OK`)
+/// even after the controller is powered off, causing `ReadFile` to time out indefinitely instead
+/// of returning `ERROR_DEVICE_NOT_CONNECTED`. Since an active Bluetooth DualSense streams input
+/// reports continuously (~125-500 Hz), 3 seconds of silence reliably indicates power-off/sleep.
+const BT_SILENCE_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+
 pub struct ControllerSessionHandle {
     pub instance_id: String,
     pub telemetry: Arc<SeqLock<TelemetrySnapshot>>,
@@ -103,7 +109,7 @@ impl ControllerSessionHandle {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let telemetry = Arc::new(SeqLock::new(TelemetrySnapshot {
             session_id,
-            active: true,
+            active: info.transport != Transport::Bluetooth,
             is_edge: info.is_edge,
             transport: info.transport,
             emulation: profile.load().emulation,
@@ -223,19 +229,23 @@ fn session_loop(
     let mut virtual_audio: Option<VirtualAudioDevice> = None;
     let mut virtual_audio_attempted: Option<VirtualAudioMode> = None;
 
+    let mut bt_link_active = info.transport != Transport::Bluetooth;
+    let mut last_report_at = Instant::now();
     let mut active_mode = EmulationMode::None;
     let mut target: Option<Box<dyn VirtualController>> = None;
     let initial_prof = *profile_swap.load_full();
     let mut last_requested_mode = initial_prof.emulation;
-    reconcile_target(
-        initial_prof.emulation,
-        &backends,
-        &info,
-        device.raw_calibration_05(),
-        bt_audio_bridge.clone(),
-        &mut active_mode,
-        &mut target,
-    );
+    if bt_link_active {
+        reconcile_target(
+            initial_prof.emulation,
+            &backends,
+            &info,
+            device.raw_calibration_05(),
+            bt_audio_bridge.clone(),
+            &mut active_mode,
+            &mut target,
+        );
+    }
 
     let mut mouse = MouseInjector::default();
     let mut keyboard = KeyboardInjector::default();
@@ -358,6 +368,7 @@ fn session_loop(
 
         let (processed, loop_now) = match outcome {
             ReadOutcome::Report(bytes) => {
+                last_report_at = Instant::now();
                 if info.transport == Transport::Bluetooth
                     && bytes.len() >= 78
                     && bytes[0] == DS_INPUT_REPORT_BT
@@ -381,6 +392,30 @@ fn session_loop(
                     }
                     Err(_) => continue,
                 };
+
+                if !bt_link_active {
+                    bt_link_active = true;
+                    if device.raw_calibration_05().is_none() {
+                        let _ = device.read_feature_calibration();
+                    }
+                    let prof = *profile_swap.load_full();
+                    last_requested_mode = prof.emulation;
+                    reconcile_target(
+                        prof.emulation,
+                        &backends,
+                        &info,
+                        device.raw_calibration_05(),
+                        bt_audio_bridge.clone(),
+                        &mut active_mode,
+                        &mut target,
+                    );
+                    let mut snap = telemetry.read();
+                    snap.active = true;
+                    snap.emulation = active_mode;
+                    telemetry.write(snap);
+                    topology_version.fetch_add(1, Ordering::Release);
+                    info!(path = %info.device_path, "Bluetooth controller link active");
+                }
 
                 let now = Instant::now();
                 let prof = profile_swap.load();
@@ -1023,6 +1058,31 @@ fn session_loop(
             }
             ReadOutcome::Timeout => {
                 let now = Instant::now();
+                if info.transport == Transport::Bluetooth {
+                    if !bt_link_active {
+                        continue;
+                    }
+                    if now.saturating_duration_since(last_report_at)
+                        >= BT_SILENCE_DISCONNECT_TIMEOUT
+                    {
+                        bt_link_active = false;
+                        keyboard.release_all();
+                        target = None;
+                        active_mode = EmulationMode::None;
+                        virtual_audio = None;
+                        virtual_audio_attempted = None;
+                        let mut snap = telemetry.read();
+                        snap.active = false;
+                        snap.polling_hz = 0.0;
+                        telemetry.write(snap);
+                        topology_version.fetch_add(1, Ordering::Release);
+                        info!(
+                            path = %info.device_path,
+                            "Bluetooth controller silent; marking disconnected until reports resume"
+                        );
+                        continue;
+                    }
+                }
                 keyboard.tick(now);
                 maybe_idle_disconnect_bt(
                     info.transport,
