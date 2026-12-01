@@ -583,14 +583,19 @@ impl VirtualDualSenseSlot {
                             } else {
                                 &ctl.mic_vol_q8
                             };
-                            let v = if cn == 0 {
-                                vols[0]
+                            let mut b = if cn == 0xFF {
+                                let mut all = Vec::with_capacity(vols.len() * 2);
+                                for &v in vols {
+                                    all.extend_from_slice(&v.to_le_bytes());
+                                }
+                                all
+                            } else if cn == 0 {
+                                vols[0].to_le_bytes().to_vec()
                             } else if (1..=max_ch).contains(&cn) {
-                                vols[(cn - 1) as usize]
+                                vols[(cn - 1) as usize].to_le_bytes().to_vec()
                             } else {
                                 return (ERR_EPIPE, 0, Vec::new());
                             };
-                            let mut b = v.to_le_bytes().to_vec();
                             b.truncate(max_len);
                             let len = b.len() as u32;
                             (0, len, b)

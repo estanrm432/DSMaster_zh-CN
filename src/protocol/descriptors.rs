@@ -201,16 +201,14 @@ pub const CONFIG_DESCRIPTOR: [u8; 228] = [
     10, 0x24, 0x01, 0x00, 0x01, 74, 0, 2, 1, 2,
     // Input Terminal 1: USB Streaming -> 4ch Quadraphonic (FL, FR, RL, RR: wChannelConfig = 0x0033) (12B)
     12, 0x24, 0x02, 1, 0x01, 0x01, 0, 4, 0x33, 0x00, 0, 0,
-    // Feature Unit 2: 4ch Speaker/Haptics (12B: bControlSize = 1, master Mute + 4ch per-channel Volume)
-    // Matches real DualSense USB AudioControl so Windows exposes 4-channel IAudioEndpointVolume (FL/FR/RL/RR).
-    12, 0x24, 0x06, 2, 1, 1, 0x01, 0x02, 0x02, 0x02, 0x02, 0,
+    // Feature Unit 2: 4ch Speaker/Haptics Mute + Volume (12B: bControlSize = 1, master + 4 ch)
+    12, 0x24, 0x06, 2, 1, 1, 0x03, 0x00, 0x00, 0x00, 0x00, 0,
     // Output Terminal 3: Speaker (0x0301) (9B)
     9, 0x24, 0x03, 3, 0x01, 0x03, 0, 2, 0,
-    // Input Terminal 4: Headset (0x0402), 2ch Stereo (wChannelConfig = 0x0003) (12B)
-    // Matches real DualSense so Windows exposes "Headset Microphone" instead of generic "Microphone".
-    12, 0x24, 0x02, 4, 0x02, 0x04, 0, 2, 0x03, 0x00, 0, 0,
-    // Feature Unit 5: 2ch Mic (10B: bControlSize = 1, master Mute + 2ch per-channel Volume)
-    10, 0x24, 0x06, 5, 4, 1, 0x01, 0x02, 0x02, 0,
+    // Input Terminal 4: Microphone (0x0201), 2ch Stereo (wChannelConfig = 0x0003) (12B)
+    12, 0x24, 0x02, 4, 0x01, 0x02, 0, 2, 0x03, 0x00, 0, 0,
+    // Feature Unit 5: 2ch Mic Mute + Volume (10B: bControlSize = 1, master + 2 ch)
+    10, 0x24, 0x06, 5, 4, 1, 0x03, 0x00, 0x00, 0,
     // Output Terminal 6: Microphone -> USB Streaming (0x0101) (9B)
     9, 0x24, 0x03, 6, 0x01, 0x01, 0, 5, 0,
 
@@ -356,26 +354,26 @@ mod tests {
             if b_type == 0x24 && b_len >= 4 {
                 let subtype = CONFIG_DESCRIPTOR[off + 2];
                 let unit_id = CONFIG_DESCRIPTOR[off + 3];
-                // Feature Unit 2: master Mute (0x01) + 4ch per-channel Volume (0x02)
+                // Feature Unit 2: master Mute + Volume (0x03) compatible with Windows usbaudio.sys
                 if subtype == 0x06 && unit_id == 2 {
                     assert_eq!(b_len, 12);
-                    assert_eq!(&CONFIG_DESCRIPTOR[off + 6..off + 11], &[0x01, 0x02, 0x02, 0x02, 0x02]);
+                    assert_eq!(&CONFIG_DESCRIPTOR[off + 6..off + 11], &[0x03, 0x00, 0x00, 0x00, 0x00]);
                     found_fu2 = true;
                 }
-                // Input Terminal 4: Headset (0x0402)
+                // Input Terminal 4: Microphone (0x0201)
                 if subtype == 0x02 && unit_id == 4 {
                     assert_eq!(b_len, 12);
                     let terminal_type = u16::from_le_bytes([
                         CONFIG_DESCRIPTOR[off + 4],
                         CONFIG_DESCRIPTOR[off + 5],
                     ]);
-                    assert_eq!(terminal_type, 0x0402);
+                    assert_eq!(terminal_type, 0x0201);
                     found_it4_headset = true;
                 }
-                // Feature Unit 5: master Mute (0x01) + 2ch per-channel Volume (0x02)
+                // Feature Unit 5: master Mute + Volume (0x03) compatible with Windows usbaudio.sys
                 if subtype == 0x06 && unit_id == 5 {
                     assert_eq!(b_len, 10);
-                    assert_eq!(&CONFIG_DESCRIPTOR[off + 6..off + 9], &[0x01, 0x02, 0x02]);
+                    assert_eq!(&CONFIG_DESCRIPTOR[off + 6..off + 9], &[0x03, 0x00, 0x00]);
                     found_fu5 = true;
                 }
             }
