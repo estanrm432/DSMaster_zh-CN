@@ -7735,40 +7735,13 @@ impl DsMasterView {
                         ),
                     ))
                     .child(setting_row(
-                        "Popup sound effect",
+                        "Custom popup sound effect",
                         "Play the custom chime when the controller popup appears",
                         toggle_switch("set-notif-sound-sw", custom_popup_on && popup_sound_on)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.config.popup_sound_enabled = !this.config.popup_sound_enabled;
                                 this.commit_config(cx);
                             })),
-                    ))
-                    .child(setting_row(
-                        "Connect & disconnect alerts",
-                        "Notify when a DualSense connects or disconnects",
-                        toggle_switch("set-notif-conn-sw", notif_on && notif_conn_on).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.config.notify_connect_disconnect =
-                                    !this.config.notify_connect_disconnect;
-                                if this.config.notify_connect_disconnect {
-                                    this.config.notifications_enabled = true;
-                                }
-                                this.commit_config(cx);
-                            }),
-                        ),
-                    ))
-                    .child(setting_row(
-                        "Low battery alerts",
-                        "Warn when battery drops to your low-battery threshold",
-                        toggle_switch("set-notif-low-sw", notif_on && notif_low_on).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.config.notify_low_battery = !this.config.notify_low_battery;
-                                if this.config.notify_low_battery {
-                                    this.config.notifications_enabled = true;
-                                }
-                                this.commit_config(cx);
-                            }),
-                        ),
                     ))
                     .child(
                         div()
@@ -7780,10 +7753,10 @@ impl DsMasterView {
                             .gap_2()
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_sm()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(color(TEXT))
-                                    .child("Popup controller artwork"),
+                                    .child("Custom popup controller artwork"),
                             )
                             .child(
                                 div()
@@ -7808,10 +7781,10 @@ impl DsMasterView {
                                     .justify_between()
                                     .child(
                                         div()
-                                            .text_xs()
+                                            .text_sm()
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(color(TEXT))
-                                            .child("Popup size"),
+                                            .child("Custom popup size"),
                                     )
                                     .child(
                                         div()
@@ -7822,7 +7795,39 @@ impl DsMasterView {
                                     ),
                             )
                             .child(scale_pills),
-                    ),
+                    )
+                    .child(
+                        div()
+                            .pt_2()
+                            .border_t_1()
+                            .border_color(color(BORDER))
+                            .child(setting_row(
+                                "Connect & disconnect alerts",
+                                "Notify when a DualSense connects or disconnects",
+                                toggle_switch("set-notif-conn-sw", notif_on && notif_conn_on)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.config.notify_connect_disconnect =
+                                            !this.config.notify_connect_disconnect;
+                                        if this.config.notify_connect_disconnect {
+                                            this.config.notifications_enabled = true;
+                                        }
+                                        this.commit_config(cx);
+                                    })),
+                            )),
+                    )
+                    .child(setting_row(
+                        "Low battery alerts",
+                        "Warn when battery drops to your low-battery threshold",
+                        toggle_switch("set-notif-low-sw", notif_on && notif_low_on).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.config.notify_low_battery = !this.config.notify_low_battery;
+                                if this.config.notify_low_battery {
+                                    this.config.notifications_enabled = true;
+                                }
+                                this.commit_config(cx);
+                            }),
+                        ),
+                    )),
             );
 
         let dsu_on = self.config.dsu_enabled;
