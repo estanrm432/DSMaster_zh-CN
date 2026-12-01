@@ -189,12 +189,7 @@ fn apply_button_map(
     suppress_mic_remap: bool,
 ) -> (DualSenseButtons, DPad, u8, u8) {
     let (raw_up, raw_down, raw_left, raw_right) = dpad_to_cardinals(raw_dpad);
-    let mut out_buttons = raw_buttons
-        & (DualSenseButtons::PS_HOME
-            | DualSenseButtons::EDGE_FN1
-            | DualSenseButtons::EDGE_FN2
-            | DualSenseButtons::EDGE_PADDLE_L
-            | DualSenseButtons::EDGE_PADDLE_R);
+    let mut out_buttons = raw_buttons & DualSenseButtons::PS_HOME;
     let mut up = false;
     let mut down = false;
     let mut left = false;
@@ -233,6 +228,16 @@ fn apply_button_map(
         (RemappableButton::DpadDown, raw_down),
         (RemappableButton::DpadLeft, raw_left),
         (RemappableButton::DpadRight, raw_right),
+        (RemappableButton::EdgeFn1, raw_buttons.contains(DualSenseButtons::EDGE_FN1)),
+        (RemappableButton::EdgeFn2, raw_buttons.contains(DualSenseButtons::EDGE_FN2)),
+        (
+            RemappableButton::EdgePaddleL,
+            raw_buttons.contains(DualSenseButtons::EDGE_PADDLE_L),
+        ),
+        (
+            RemappableButton::EdgePaddleR,
+            raw_buttons.contains(DualSenseButtons::EDGE_PADDLE_R),
+        ),
     ];
 
     for (src, pressed) in sources {
@@ -267,6 +272,10 @@ fn apply_button_map(
             RemappableButton::DpadDown => down = true,
             RemappableButton::DpadLeft => left = true,
             RemappableButton::DpadRight => right = true,
+            RemappableButton::EdgeFn1 => out_buttons |= DualSenseButtons::EDGE_FN1,
+            RemappableButton::EdgeFn2 => out_buttons |= DualSenseButtons::EDGE_FN2,
+            RemappableButton::EdgePaddleL => out_buttons |= DualSenseButtons::EDGE_PADDLE_L,
+            RemappableButton::EdgePaddleR => out_buttons |= DualSenseButtons::EDGE_PADDLE_R,
         }
     }
 
@@ -320,6 +329,10 @@ pub fn is_button_pressed(proc_in: &ProcessedInput, btn: RemappableButton) -> boo
         RemappableButton::DpadDown => down,
         RemappableButton::DpadLeft => left,
         RemappableButton::DpadRight => right,
+        RemappableButton::EdgeFn1 => proc_in.buttons.contains(DualSenseButtons::EDGE_FN1),
+        RemappableButton::EdgeFn2 => proc_in.buttons.contains(DualSenseButtons::EDGE_FN2),
+        RemappableButton::EdgePaddleL => proc_in.buttons.contains(DualSenseButtons::EDGE_PADDLE_L),
+        RemappableButton::EdgePaddleR => proc_in.buttons.contains(DualSenseButtons::EDGE_PADDLE_R),
     }
 }
 
@@ -388,6 +401,10 @@ pub fn apply_turbo(proc_in: &mut ProcessedInput, turbo: &TurboConfig, elapsed_ms
         RemappableButton::DpadDown => down = false,
         RemappableButton::DpadLeft => left = false,
         RemappableButton::DpadRight => right = false,
+        RemappableButton::EdgeFn1 => proc_in.buttons.remove(DualSenseButtons::EDGE_FN1),
+        RemappableButton::EdgeFn2 => proc_in.buttons.remove(DualSenseButtons::EDGE_FN2),
+        RemappableButton::EdgePaddleL => proc_in.buttons.remove(DualSenseButtons::EDGE_PADDLE_L),
+        RemappableButton::EdgePaddleR => proc_in.buttons.remove(DualSenseButtons::EDGE_PADDLE_R),
     }
     proc_in.dpad = cardinals_to_dpad(up, down, left, right);
 }
@@ -712,6 +729,35 @@ mod tests {
         let mut p_rel = proc_in;
         assert!(!apply_turbo_state(&mut p_rel, &prof.turbo, &mut tstate, t0));
         assert!(!tstate.is_active());
+    }
+
+    #[test]
+    fn edge_paddles_and_fn_buttons_remap_and_passthrough() {
+        let mut prof = ControllerProfile::default();
+        prof.button_map
+            .set(RemappableButton::EdgePaddleL, RemappableButton::Cross);
+        prof.button_map
+            .set(RemappableButton::EdgePaddleR, RemappableButton::L2);
+        prof.button_map
+            .set(RemappableButton::EdgeFn1, RemappableButton::None);
+        // EdgeFn2 stays default (1:1 pass-through)
+
+        let raw = RawInputState {
+            buttons: DualSenseButtons::EDGE_PADDLE_L
+                | DualSenseButtons::EDGE_PADDLE_R
+                | DualSenseButtons::EDGE_FN1
+                | DualSenseButtons::EDGE_FN2,
+            dpad: DPad::Center,
+            ..Default::default()
+        };
+        let proc_in = process_input(&raw, &ImuCalibration::default(), &prof);
+        assert!(proc_in.buttons.contains(DualSenseButtons::CROSS));
+        assert!(proc_in.buttons.contains(DualSenseButtons::L2_DIGITAL));
+        assert_eq!(proc_in.l2_analog, 255);
+        assert!(!proc_in.buttons.contains(DualSenseButtons::EDGE_PADDLE_L));
+        assert!(!proc_in.buttons.contains(DualSenseButtons::EDGE_PADDLE_R));
+        assert!(!proc_in.buttons.contains(DualSenseButtons::EDGE_FN1));
+        assert!(proc_in.buttons.contains(DualSenseButtons::EDGE_FN2));
     }
 
     #[test]
