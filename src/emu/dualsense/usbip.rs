@@ -17,8 +17,8 @@ use tracing::{debug, trace, warn};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Threading::{
     AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW,
-    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, SetWaitableTimerEx,
-    TIMER_ALL_ACCESS, WaitForSingleObject,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW, CreateWaitableTimerExW, SetEvent,
+    SetWaitableTimerEx, TIMER_ALL_ACCESS, WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows::core::w;
 
@@ -68,7 +68,21 @@ const ERR_ECONNRESET: i32 = -104;
 const USBIP_HEADER_SIZE: usize = 48;
 const MAX_OUT_TRANSFER_BYTES: usize = 65_536;
 const MAX_ISO_PACKETS: usize = 128;
-const ISO_CLOCK_RESET_THRESHOLD: Duration = Duration::from_millis(50);
+const ISO_MIN_COMPLETION_LEAD: Duration = Duration::from_millis(2);
+
+/// Computes the next ISO URB completion deadline while keeping pipelined URBs
+/// phase-locked to exact 1.000 ms/packet (48,000 Hz) without burst-completing
+/// late URBs in the past or < 2 ms after arrival.
+fn schedule_iso_due(clock: &mut Instant, now: Instant, packet_count: usize) -> Instant {
+    let dur = Duration::from_millis(packet_count as u64);
+    let min_due = now + ISO_MIN_COMPLETION_LEAD.min(dur);
+    if *clock + dur < min_due {
+        *clock = now + dur;
+    } else {
+        *clock += dur;
+    }
+    *clock
+}
 
 /// Configuration for a single virtual DualSense USB device slot.
 #[derive(Debug, Clone)]
@@ -957,16 +971,21 @@ fn handle_client(mut stream: TcpStream, shared: Arc<ServerShared>) {
 
             let pacer_stop = Arc::new(AtomicBool::new(false));
             let pacer_stop_c = Arc::clone(&pacer_stop);
+            let iso_wake = WakeEvent::new().map(Arc::new);
+            let iso_wake_c = iso_wake.clone();
             let slot_c = Arc::clone(&slot);
             let shared_c = Arc::clone(&shared);
             let pacer = thread::Builder::new()
                 .name("usbip-ds-iso".to_string())
-                .spawn(move || iso_pacer_loop(slot_c, shared_c, pacer_stop_c))
+                .spawn(move || iso_pacer_loop(slot_c, shared_c, pacer_stop_c, iso_wake_c))
                 .ok();
 
-            run_urb_loop(&mut stream, &slot, &shared);
+            run_urb_loop(&mut stream, &slot, &shared, iso_wake.as_deref());
 
             pacer_stop.store(true, Ordering::Release);
+            if let Some(ev) = iso_wake.as_ref() {
+                ev.signal();
+            }
             if let Some(h) = pacer {
                 let _ = h.join();
             }
@@ -982,7 +1001,13 @@ fn handle_client(mut stream: TcpStream, shared: Arc<ServerShared>) {
     }
 }
 
-fn run_urb_loop(stream: &mut TcpStream, slot: &VirtualDualSenseSlot, shared: &ServerShared) {
+fn run_urb_loop(
+    stream: &mut TcpStream,
+    slot: &VirtualDualSenseSlot,
+    shared: &ServerShared,
+    iso_wake: Option<&WakeEvent>,
+) {
+    let _mmcss = MmcssAudioGuard::enter();
     let mut hdr = [0u8; USBIP_HEADER_SIZE];
     let mut out_buf: Vec<u8> = Vec::with_capacity(4096);
     let mut iso_buf: Vec<u8> = Vec::with_capacity(1024);
@@ -1064,6 +1089,7 @@ fn run_urb_loop(stream: &mut TcpStream, slot: &VirtualDualSenseSlot, shared: &Se
                     // Isochronous OUT EP 0x01 (4ch 48kHz Speaker/Haptics)
                     (EP_ISO_OUT, USBIP_DIR_OUT) if !packets.is_empty() => {
                         if let Some(br) = slot.config.audio_bridge.as_ref() {
+                            br.speaker_endpoint_open.store(true, Ordering::Release);
                             let (gains, muted) = {
                                 let ctl = slot.control.lock();
                                 (ctl.spk_vol_q8.map(db_q8_to_linear), ctl.spk_mute)
@@ -1087,31 +1113,29 @@ fn run_urb_loop(stream: &mut TcpStream, slot: &VirtualDualSenseSlot, shared: &Se
                                 pkt.status = 0;
                             }
                         }
-                        let now = Instant::now();
-                        if now.saturating_duration_since(out_clock) > ISO_CLOCK_RESET_THRESHOLD {
-                            out_clock = now;
-                        }
-                        out_clock += Duration::from_millis(packets.len() as u64);
+                        let due = schedule_iso_due(&mut out_clock, Instant::now(), packets.len());
                         slot.iso_out_pending.lock().push_back(PendingIsoUrb {
                             seqnum,
                             start_frame,
-                            due: out_clock,
+                            due,
                             packets,
                         });
+                        if let Some(ev) = iso_wake {
+                            ev.signal();
+                        }
                     }
                     // Isochronous IN EP 0x82 (2ch 48kHz Mic)
                     (EP_ISO_IN, USBIP_DIR_IN) if !packets.is_empty() => {
-                        let now = Instant::now();
-                        if now.saturating_duration_since(in_clock) > ISO_CLOCK_RESET_THRESHOLD {
-                            in_clock = now;
-                        }
-                        in_clock += Duration::from_millis(packets.len() as u64);
+                        let due = schedule_iso_due(&mut in_clock, Instant::now(), packets.len());
                         slot.iso_in_pending.lock().push_back(PendingIsoUrb {
                             seqnum,
                             start_frame,
-                            due: in_clock,
+                            due,
                             packets,
                         });
+                        if let Some(ev) = iso_wake {
+                            ev.signal();
+                        }
                     }
                     // Interrupt IN EP 0x84 (ep == 4, direction == IN)
                     (EP_INTERRUPT_IN, USBIP_DIR_IN) => {
@@ -1170,6 +1194,11 @@ fn run_urb_loop(stream: &mut TcpStream, slot: &VirtualDualSenseSlot, shared: &Se
                     let mut q = slot.iso_out_pending.lock();
                     if let Some(pos) = q.iter().position(|u| u.seqnum == unlink_seqnum) {
                         q.remove(pos);
+                        if q.is_empty() {
+                            out_clock = Instant::now()
+                                .checked_sub(Duration::from_secs(1))
+                                .unwrap_or_else(Instant::now);
+                        }
                         removed = true;
                     }
                 }
@@ -1177,6 +1206,11 @@ fn run_urb_loop(stream: &mut TcpStream, slot: &VirtualDualSenseSlot, shared: &Se
                     let mut q = slot.iso_in_pending.lock();
                     if let Some(pos) = q.iter().position(|u| u.seqnum == unlink_seqnum) {
                         q.remove(pos);
+                        if q.is_empty() {
+                            in_clock = Instant::now()
+                                .checked_sub(Duration::from_secs(1))
+                                .unwrap_or_else(Instant::now);
+                        }
                         removed = true;
                     }
                 }
@@ -1192,6 +1226,37 @@ fn run_urb_loop(stream: &mut TcpStream, slot: &VirtualDualSenseSlot, shared: &Se
                 );
                 break;
             }
+        }
+    }
+}
+
+struct WakeEvent(HANDLE);
+
+unsafe impl Send for WakeEvent {}
+unsafe impl Sync for WakeEvent {}
+
+impl WakeEvent {
+    fn new() -> Option<Self> {
+        unsafe { CreateEventW(None, false, false, None) }.ok().map(Self)
+    }
+
+    fn signal(&self) {
+        unsafe {
+            let _ = SetEvent(self.0);
+        }
+    }
+
+    fn wait_ms(&self, ms: u32) {
+        unsafe {
+            let _ = WaitForSingleObject(self.0, ms);
+        }
+    }
+}
+
+impl Drop for WakeEvent {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
         }
     }
 }
@@ -1212,11 +1277,16 @@ impl HighResTimer {
         Some(Self(h))
     }
 
-    fn wait_us(&self, us: u64) {
-        let due_100ns = -((us as i64) * 10);
+    fn wait_us_or_event(&self, us: u64, wake: Option<&WakeEvent>) {
+        let due_100ns = -((us.max(1) as i64) * 10);
         unsafe {
             if SetWaitableTimerEx(self.0, &due_100ns, 0, None, None, None, 0).is_ok() {
-                let _ = WaitForSingleObject(self.0, 100);
+                if let Some(ev) = wake {
+                    let handles = [self.0, ev.0];
+                    let _ = WaitForMultipleObjects(&handles, false, 100);
+                } else {
+                    let _ = WaitForSingleObject(self.0, 100);
+                }
             } else {
                 thread::sleep(Duration::from_micros(us));
             }
@@ -1259,10 +1329,12 @@ fn iso_pacer_loop(
     slot: Arc<VirtualDualSenseSlot>,
     shared: Arc<ServerShared>,
     stop: Arc<AtomicBool>,
+    iso_wake: Option<Arc<WakeEvent>>,
 ) {
     let _mmcss = MmcssAudioGuard::enter();
     let timer = HighResTimer::new();
     let mut silence_buf: Vec<u8> = Vec::with_capacity(4096);
+    let mut tx_buf: Vec<u8> = Vec::with_capacity(4096);
     while !stop.load(Ordering::Acquire) && !shared.shutdown.load(Ordering::Acquire) {
         let now = Instant::now();
 
@@ -1287,6 +1359,7 @@ fn iso_pacer_loop(
                 urb.start_frame,
                 &[],
                 &urb.packets,
+                &mut tx_buf,
             )
             .is_err()
             {
@@ -1333,6 +1406,7 @@ fn iso_pacer_loop(
                 urb.start_frame,
                 &silence_buf,
                 &urb.packets,
+                &mut tx_buf,
             )
             .is_err()
             {
@@ -1352,21 +1426,30 @@ fn iso_pacer_loop(
         if earliest.is_some_and(|d| d <= now_after) {
             continue;
         }
-        let wait_us = match earliest {
-            Some(d) => d
-                .saturating_duration_since(now_after)
-                .as_micros()
-                .clamp(50, 1_000) as u64,
-            None => 1_000,
-        };
-        if let Some(t) = timer.as_ref() {
-            t.wait_us(wait_us);
-        } else {
-            thread::sleep(Duration::from_micros(wait_us));
+        match earliest {
+            Some(d) => {
+                let wait_us = d
+                    .saturating_duration_since(now_after)
+                    .as_micros()
+                    .clamp(50, 10_000) as u64;
+                if let Some(t) = timer.as_ref() {
+                    t.wait_us_or_event(wait_us, iso_wake.as_deref());
+                } else {
+                    thread::sleep(Duration::from_micros(wait_us));
+                }
+            }
+            None => {
+                if let Some(ev) = iso_wake.as_deref() {
+                    ev.wait_ms(50);
+                } else {
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn send_ret_submit_iso_locked(
     slot: &VirtualDualSenseSlot,
     seqnum: u32,
@@ -1375,29 +1458,30 @@ fn send_ret_submit_iso_locked(
     start_frame: u32,
     payload: &[u8],
     iso_packets: &[IsoPacketDesc],
+    tx_buf: &mut Vec<u8>,
 ) -> io::Result<()> {
+    tx_buf.clear();
+    tx_buf.reserve(USBIP_HEADER_SIZE + payload.len() + iso_packets.len() * 16);
+    tx_buf.extend_from_slice(&USBIP_RET_SUBMIT.to_be_bytes());
+    tx_buf.extend_from_slice(&seqnum.to_be_bytes());
+    tx_buf.extend_from_slice(&0u32.to_be_bytes()); // devid
+    tx_buf.extend_from_slice(&0u32.to_be_bytes()); // direction
+    tx_buf.extend_from_slice(&0u32.to_be_bytes()); // ep
+    tx_buf.extend_from_slice(&status.to_be_bytes());
+    tx_buf.extend_from_slice(&actual_length.to_be_bytes());
+    tx_buf.extend_from_slice(&start_frame.to_be_bytes());
+    tx_buf.extend_from_slice(&(iso_packets.len() as u32).to_be_bytes());
+    tx_buf.extend_from_slice(&0u32.to_be_bytes()); // error_count
+    tx_buf.extend_from_slice(&[0u8; 8]); // padding
+    tx_buf.extend_from_slice(payload);
+    for pkt in iso_packets {
+        pkt.write_be_bytes(tx_buf);
+    }
     let mut guard = slot.writer.lock();
     let stream = guard
         .as_mut()
         .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "slot writer disconnected"))?;
-    let mut packet =
-        Vec::with_capacity(USBIP_HEADER_SIZE + payload.len() + iso_packets.len() * 16);
-    packet.extend_from_slice(&USBIP_RET_SUBMIT.to_be_bytes());
-    packet.extend_from_slice(&seqnum.to_be_bytes());
-    packet.extend_from_slice(&0u32.to_be_bytes()); // devid
-    packet.extend_from_slice(&0u32.to_be_bytes()); // direction
-    packet.extend_from_slice(&0u32.to_be_bytes()); // ep
-    packet.extend_from_slice(&status.to_be_bytes());
-    packet.extend_from_slice(&actual_length.to_be_bytes());
-    packet.extend_from_slice(&start_frame.to_be_bytes());
-    packet.extend_from_slice(&(iso_packets.len() as u32).to_be_bytes());
-    packet.extend_from_slice(&0u32.to_be_bytes()); // error_count
-    packet.extend_from_slice(&[0u8; 8]); // padding
-    packet.extend_from_slice(payload);
-    for pkt in iso_packets {
-        pkt.write_be_bytes(&mut packet);
-    }
-    stream.write_all(&packet)?;
+    stream.write_all(tx_buf)?;
     stream.flush()
 }
 
@@ -1430,6 +1514,20 @@ fn write_ret_submit(
     actual_length: u32,
     payload: &[u8],
 ) -> io::Result<()> {
+    if payload.len() <= DS_INPUT_REPORT_USB_SIZE {
+        let total = USBIP_HEADER_SIZE + payload.len();
+        let mut stack_buf = [0u8; USBIP_HEADER_SIZE + DS_INPUT_REPORT_USB_SIZE];
+        stack_buf[0..4].copy_from_slice(&USBIP_RET_SUBMIT.to_be_bytes());
+        stack_buf[4..8].copy_from_slice(&seqnum.to_be_bytes());
+        // devid (8..12), direction (12..16), ep (16..20) = 0
+        stack_buf[20..24].copy_from_slice(&status.to_be_bytes());
+        stack_buf[24..28].copy_from_slice(&actual_length.to_be_bytes());
+        // start_frame, number_of_packets, error_count, padding (28..48) = 0
+        stack_buf[USBIP_HEADER_SIZE..total].copy_from_slice(payload);
+        stream.write_all(&stack_buf[..total])?;
+        return stream.flush();
+    }
+
     let mut packet = Vec::with_capacity(USBIP_HEADER_SIZE + payload.len());
     packet.extend_from_slice(&USBIP_RET_SUBMIT.to_be_bytes());
     packet.extend_from_slice(&seqnum.to_be_bytes());
@@ -2346,5 +2444,30 @@ mod tests {
         assert!((fr - expected_fr).abs() < 1e-3, "FR={fr}, expected={expected_fr}");
         assert!((rl - 0.5).abs() < 1e-3, "RL={rl}, expected=0.5");
         assert!(rr.abs() < 1e-5, "RR={rr}, expected=0.0");
+    }
+
+    #[test]
+    fn iso_schedule_prevents_burst_after_stall_and_preserves_phase_lock() {
+        let t0 = Instant::now();
+        let mut clock = t0.checked_sub(Duration::from_secs(1)).unwrap_or(t0);
+
+        // Pipelined 10 ms URBs stay locked to exact +10 ms intervals with zero drift.
+        let due1 = schedule_iso_due(&mut clock, t0, 10);
+        let due2 = schedule_iso_due(&mut clock, t0 + Duration::from_micros(100), 10);
+        let due3 = schedule_iso_due(&mut clock, t0 + Duration::from_millis(10), 10);
+        assert_eq!(due1, t0 + Duration::from_millis(10));
+        assert_eq!(due2, t0 + Duration::from_millis(20));
+        assert_eq!(due3, t0 + Duration::from_millis(30));
+
+        // Small arrival jitter (3 ms behind `clock`) remains phase-locked to the 10 ms grid.
+        let mut jitter_clock = t0 + Duration::from_millis(10);
+        let due_jitter = schedule_iso_due(&mut jitter_clock, t0 + Duration::from_millis(13), 10);
+        assert_eq!(due_jitter, t0 + Duration::from_millis(20));
+
+        // A 15 ms stall would put `clock + 10 ms` in the past; re-anchor to `now + 10 ms`.
+        let mut stall_clock = t0 + Duration::from_millis(10);
+        let after_stall = t0 + Duration::from_millis(25);
+        let due_stall = schedule_iso_due(&mut stall_clock, after_stall, 10);
+        assert_eq!(due_stall, after_stall + Duration::from_millis(10));
     }
 }

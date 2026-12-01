@@ -17,11 +17,13 @@ const NOTICE_ERROR_TTL: Duration = Duration::from_secs(7);
 
 use gpui::{
     Bounds, ClipboardItem, Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
-    PathBuilder, Pixels, ScrollHandle, SharedString, Task, Window, WindowControlArea, canvas, div,
-    point, prelude::*, px, relative,
+    PathBuilder, Pixels, ScrollHandle, SharedString, Subscription, Task, Window, WindowControlArea,
+    canvas, div, point, prelude::*, px, relative,
 };
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOW, SetForegroundWindow, ShowWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    IsIconic, IsWindowVisible, SW_HIDE, SW_SHOW, SetForegroundWindow, ShowWindow,
+};
 
 use self::controller_view::{ControllerPreviewState, HighlightZone, virtual_dualsense};
 use self::icons::{
@@ -325,6 +327,7 @@ pub struct DsMasterView {
     sv_pad_bounds: Rc<RefCell<Bounds<Pixels>>>,
     picker_hsv: (f32, f32, f32),
     main_scroll: ScrollHandle,
+    _window_activation_sub: Subscription,
     _watch_task: Task<()>,
     _tray_task: Task<()>,
     _startup_update_task: Task<()>,
@@ -356,6 +359,10 @@ impl DsMasterView {
         } else {
             (init_h, init_s, init_v)
         };
+
+        let window_activation_sub = cx.observe_window_activation(window, |_view, _window, cx| {
+            cx.notify();
+        });
 
         let mut this = Self {
             engine,
@@ -398,6 +405,7 @@ impl DsMasterView {
             sv_pad_bounds: Rc::new(RefCell::new(Bounds::default())),
             picker_hsv: initial_hsv,
             main_scroll: ScrollHandle::new(),
+            _window_activation_sub: window_activation_sub,
             _watch_task: Task::ready(()),
             _tray_task: Task::ready(()),
             _startup_update_task: Task::ready(()),
@@ -443,13 +451,14 @@ impl DsMasterView {
                     }
                     let integrations_live = view.page == ActivePage::Settings
                         && (view.config.dsu_enabled || view.config.dsx_udp_enabled);
-                    if hotkey_changed
-                        || eng_changed
-                        || install_changed
-                        || update_check_changed
-                        || update_install_changed
-                        || notice_expired
-                        || integrations_live
+                    if !view.is_window_minimized_or_hidden()
+                        && (hotkey_changed
+                            || eng_changed
+                            || install_changed
+                            || update_check_changed
+                            || update_install_changed
+                            || notice_expired
+                            || integrations_live)
                     {
                         cx.notify();
                     }
@@ -915,6 +924,21 @@ impl DsMasterView {
         } else {
             self.tray = SystemTray::start(self.tray_tx.clone(), state);
         }
+    }
+
+    fn is_window_minimized_or_hidden(&self) -> bool {
+        if self.window_ctl.window_hidden.load(Ordering::Acquire) {
+            return true;
+        }
+        if self.window_ctl.raw_hwnd != 0 {
+            let hwnd = HWND(self.window_ctl.raw_hwnd as *mut core::ffi::c_void);
+            unsafe {
+                if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     pub fn hide_to_tray(&mut self, cx: &mut Context<Self>) {
@@ -7972,11 +7996,11 @@ impl Render for DsMasterView {
         self.sync_from_engine();
         self.read_snapshots();
 
-        let is_hidden = self.window_ctl.window_hidden.load(Ordering::Acquire);
-        if !is_hidden
+        let should_animate = !self.is_window_minimized_or_hidden()
+            && window.is_window_active()
             && !self.handles.is_empty()
-            && (self.page.shows_controller_stage() || self.page == ActivePage::DeviceInfo)
-        {
+            && (self.page.shows_controller_stage() || self.page == ActivePage::DeviceInfo);
+        if should_animate {
             window.request_animation_frame();
         }
 

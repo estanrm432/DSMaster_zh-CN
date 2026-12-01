@@ -18,8 +18,8 @@ use tracing::{debug, trace, warn};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Threading::{
     AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW,
-    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, SetWaitableTimerEx,
-    TIMER_ALL_ACCESS, WaitForSingleObject,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW, CreateWaitableTimerExW, SetEvent,
+    SetWaitableTimerEx, TIMER_ALL_ACCESS, WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows::core::w;
 
@@ -48,7 +48,18 @@ const ERR_ECONNRESET: i32 = -104;
 const USBIP_HEADER_SIZE: usize = 48;
 const MAX_OUT_TRANSFER_BYTES: usize = 65_536;
 const MAX_ISO_PACKETS: usize = 128;
-const ISO_CLOCK_RESET_THRESHOLD: Duration = Duration::from_millis(50);
+const ISO_MIN_COMPLETION_LEAD: Duration = Duration::from_millis(2);
+
+fn schedule_iso_due(clock: &mut Instant, now: Instant, packet_count: usize) -> Instant {
+    let dur = Duration::from_millis(packet_count as u64);
+    let min_due = now + ISO_MIN_COMPLETION_LEAD.min(dur);
+    if *clock + dur < min_due {
+        *clock = now + dur;
+    } else {
+        *clock += dur;
+    }
+    *clock
+}
 
 const EP_ISO_OUT: u32 = 1;
 const EP_ISO_IN: u32 = 2;
@@ -1111,15 +1122,20 @@ fn handle_client(mut stream: TcpStream, shared: Arc<AudioServerShared>) {
 
             let pacer_stop = Arc::new(AtomicBool::new(false));
             let pacer_stop_c = Arc::clone(&pacer_stop);
+            let iso_wake = WakeEvent::new().map(Arc::new);
+            let iso_wake_c = iso_wake.clone();
             let shared_c = Arc::clone(&shared);
             let pacer = thread::Builder::new()
                 .name("usbip-audio-iso".to_owned())
-                .spawn(move || iso_pacer_loop(shared_c, pacer_stop_c))
+                .spawn(move || iso_pacer_loop(shared_c, pacer_stop_c, iso_wake_c))
                 .ok();
 
-            run_urb_loop(&mut stream, &shared);
+            run_urb_loop(&mut stream, &shared, iso_wake.as_deref());
 
             pacer_stop.store(true, Ordering::Release);
+            if let Some(ev) = iso_wake.as_ref() {
+                ev.signal();
+            }
             if let Some(h) = pacer {
                 let _ = h.join();
             }
@@ -1131,7 +1147,8 @@ fn handle_client(mut stream: TcpStream, shared: Arc<AudioServerShared>) {
     }
 }
 
-fn run_urb_loop(stream: &mut TcpStream, shared: &AudioServerShared) {
+fn run_urb_loop(stream: &mut TcpStream, shared: &AudioServerShared, iso_wake: Option<&WakeEvent>) {
+    let _mmcss = MmcssAudioGuard::enter();
     let mut hdr = [0u8; USBIP_HEADER_SIZE];
     let mut out_buf: Vec<u8> = Vec::with_capacity(4096);
     let mut iso_buf: Vec<u8> = Vec::with_capacity(1024);
@@ -1204,6 +1221,10 @@ fn run_urb_loop(stream: &mut TcpStream, shared: &AudioServerShared) {
                         }
                     }
                     (EP_ISO_OUT, USBIP_DIR_OUT) if !packets.is_empty() => {
+                        shared
+                            .bridge
+                            .speaker_endpoint_open
+                            .store(true, Ordering::Release);
                         let (gain, muted) = {
                             let ctl = shared.control.lock();
                             (ctl.spk_gain(), ctl.spk_mute)
@@ -1221,30 +1242,28 @@ fn run_urb_loop(stream: &mut TcpStream, shared: &AudioServerShared) {
                             pkt.actual_length = pkt.length;
                             pkt.status = 0;
                         }
-                        let now = Instant::now();
-                        if now.saturating_duration_since(out_clock) > ISO_CLOCK_RESET_THRESHOLD {
-                            out_clock = now;
-                        }
-                        out_clock += Duration::from_millis(packets.len() as u64);
+                        let due = schedule_iso_due(&mut out_clock, Instant::now(), packets.len());
                         shared.iso_out_pending.lock().push_back(PendingIsoUrb {
                             seqnum,
                             start_frame,
-                            due: out_clock,
+                            due,
                             packets,
                         });
+                        if let Some(ev) = iso_wake {
+                            ev.signal();
+                        }
                     }
                     (EP_ISO_IN, USBIP_DIR_IN) if !packets.is_empty() => {
-                        let now = Instant::now();
-                        if now.saturating_duration_since(in_clock) > ISO_CLOCK_RESET_THRESHOLD {
-                            in_clock = now;
-                        }
-                        in_clock += Duration::from_millis(packets.len() as u64);
+                        let due = schedule_iso_due(&mut in_clock, Instant::now(), packets.len());
                         shared.iso_in_pending.lock().push_back(PendingIsoUrb {
                             seqnum,
                             start_frame,
-                            due: in_clock,
+                            due,
                             packets,
                         });
+                        if let Some(ev) = iso_wake {
+                            ev.signal();
+                        }
                     }
                     _ => {
                         if send_ret_submit(shared, seqnum, ERR_EPIPE, 0, 0, 0, &[], &[]).is_err() {
@@ -1260,6 +1279,11 @@ fn run_urb_loop(stream: &mut TcpStream, shared: &AudioServerShared) {
                     let mut q = shared.iso_out_pending.lock();
                     if let Some(pos) = q.iter().position(|u| u.seqnum == unlink_seq) {
                         q.remove(pos);
+                        if q.is_empty() {
+                            out_clock = Instant::now()
+                                .checked_sub(Duration::from_secs(1))
+                                .unwrap_or_else(Instant::now);
+                        }
                         removed = true;
                     }
                 }
@@ -1267,6 +1291,11 @@ fn run_urb_loop(stream: &mut TcpStream, shared: &AudioServerShared) {
                     let mut q = shared.iso_in_pending.lock();
                     if let Some(pos) = q.iter().position(|u| u.seqnum == unlink_seq) {
                         q.remove(pos);
+                        if q.is_empty() {
+                            in_clock = Instant::now()
+                                .checked_sub(Duration::from_secs(1))
+                                .unwrap_or_else(Instant::now);
+                        }
                         removed = true;
                     }
                 }
@@ -1276,6 +1305,37 @@ fn run_urb_loop(stream: &mut TcpStream, shared: &AudioServerShared) {
                 }
             }
             _ => break,
+        }
+    }
+}
+
+struct WakeEvent(HANDLE);
+
+unsafe impl Send for WakeEvent {}
+unsafe impl Sync for WakeEvent {}
+
+impl WakeEvent {
+    fn new() -> Option<Self> {
+        unsafe { CreateEventW(None, false, false, None) }.ok().map(Self)
+    }
+
+    fn signal(&self) {
+        unsafe {
+            let _ = SetEvent(self.0);
+        }
+    }
+
+    fn wait_ms(&self, ms: u32) {
+        unsafe {
+            let _ = WaitForSingleObject(self.0, ms);
+        }
+    }
+}
+
+impl Drop for WakeEvent {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
         }
     }
 }
@@ -1296,11 +1356,16 @@ impl HighResTimer {
         Some(Self(h))
     }
 
-    fn wait_us(&self, us: u64) {
-        let due_100ns = -((us as i64) * 10);
+    fn wait_us_or_event(&self, us: u64, wake: Option<&WakeEvent>) {
+        let due_100ns = -((us.max(1) as i64) * 10);
         unsafe {
             if SetWaitableTimerEx(self.0, &due_100ns, 0, None, None, None, 0).is_ok() {
-                let _ = WaitForSingleObject(self.0, 100);
+                if let Some(ev) = wake {
+                    let handles = [self.0, ev.0];
+                    let _ = WaitForMultipleObjects(&handles, false, 100);
+                } else {
+                    let _ = WaitForSingleObject(self.0, 100);
+                }
             } else {
                 thread::sleep(Duration::from_micros(us));
             }
@@ -1339,10 +1404,15 @@ impl Drop for MmcssAudioGuard {
     }
 }
 
-fn iso_pacer_loop(shared: Arc<AudioServerShared>, stop: Arc<AtomicBool>) {
+fn iso_pacer_loop(
+    shared: Arc<AudioServerShared>,
+    stop: Arc<AtomicBool>,
+    iso_wake: Option<Arc<WakeEvent>>,
+) {
     let _mmcss = MmcssAudioGuard::enter();
     let timer = HighResTimer::new();
     let mut pcm_buf: Vec<u8> = Vec::with_capacity(4096);
+    let mut tx_buf: Vec<u8> = Vec::with_capacity(4096);
     while !stop.load(Ordering::Acquire) && !shared.shutdown.load(Ordering::Acquire) {
         let now = Instant::now();
 
@@ -1359,7 +1429,7 @@ fn iso_pacer_loop(shared: Arc<AudioServerShared>, stop: Arc<AtomicBool>) {
                 break;
             };
             let total_len: u32 = urb.packets.iter().map(|p| p.actual_length).sum();
-            if send_ret_submit(
+            if send_ret_submit_with_buf(
                 &shared,
                 urb.seqnum,
                 0,
@@ -1368,6 +1438,7 @@ fn iso_pacer_loop(shared: Arc<AudioServerShared>, stop: Arc<AtomicBool>) {
                 urb.packets.len() as u32,
                 &[],
                 &urb.packets,
+                &mut tx_buf,
             )
             .is_err()
             {
@@ -1402,7 +1473,7 @@ fn iso_pacer_loop(shared: Arc<AudioServerShared>, stop: Arc<AtomicBool>) {
             shared
                 .bridge
                 .pull_mic_i16_mono(total_samples, gain, muted, &mut pcm_buf);
-            if send_ret_submit(
+            if send_ret_submit_with_buf(
                 &shared,
                 urb.seqnum,
                 0,
@@ -1411,6 +1482,7 @@ fn iso_pacer_loop(shared: Arc<AudioServerShared>, stop: Arc<AtomicBool>) {
                 urb.packets.len() as u32,
                 &pcm_buf,
                 &urb.packets,
+                &mut tx_buf,
             )
             .is_err()
             {
@@ -1430,17 +1502,25 @@ fn iso_pacer_loop(shared: Arc<AudioServerShared>, stop: Arc<AtomicBool>) {
         if earliest.is_some_and(|d| d <= now_after) {
             continue;
         }
-        let wait_us = match earliest {
-            Some(d) => d
-                .saturating_duration_since(now_after)
-                .as_micros()
-                .clamp(50, 1_000) as u64,
-            None => 1_000,
-        };
-        if let Some(t) = timer.as_ref() {
-            t.wait_us(wait_us);
-        } else {
-            thread::sleep(Duration::from_micros(wait_us));
+        match earliest {
+            Some(d) => {
+                let wait_us = d
+                    .saturating_duration_since(now_after)
+                    .as_micros()
+                    .clamp(50, 10_000) as u64;
+                if let Some(t) = timer.as_ref() {
+                    t.wait_us_or_event(wait_us, iso_wake.as_deref());
+                } else {
+                    thread::sleep(Duration::from_micros(wait_us));
+                }
+            }
+            None => {
+                if let Some(ev) = iso_wake.as_deref() {
+                    ev.wait_ms(50);
+                } else {
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
         }
     }
 }
@@ -1456,13 +1536,34 @@ fn send_ret_submit(
     payload: &[u8],
     iso_packets: &[IsoPacketDesc],
 ) -> io::Result<()> {
-    let guard = shared.client_writer.lock();
-    let Some(writer_arc) = guard.as_ref().cloned() else {
-        return Err(io::Error::new(io::ErrorKind::NotConnected, "no client"));
-    };
-    drop(guard);
-
     let mut frame = Vec::with_capacity(USBIP_HEADER_SIZE + payload.len() + iso_packets.len() * 16);
+    send_ret_submit_with_buf(
+        shared,
+        seqnum,
+        status,
+        actual_length,
+        start_frame,
+        number_of_packets,
+        payload,
+        iso_packets,
+        &mut frame,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn send_ret_submit_with_buf(
+    shared: &AudioServerShared,
+    seqnum: u32,
+    status: i32,
+    actual_length: u32,
+    start_frame: u32,
+    number_of_packets: u32,
+    payload: &[u8],
+    iso_packets: &[IsoPacketDesc],
+    frame: &mut Vec<u8>,
+) -> io::Result<()> {
+    frame.clear();
+    frame.reserve(USBIP_HEADER_SIZE + payload.len() + iso_packets.len() * 16);
     frame.extend_from_slice(&USBIP_RET_SUBMIT.to_be_bytes());
     frame.extend_from_slice(&seqnum.to_be_bytes());
     frame.extend_from_slice(&0u32.to_be_bytes());
@@ -1476,11 +1577,17 @@ fn send_ret_submit(
     frame.extend_from_slice(&[0u8; 8]);
     frame.extend_from_slice(payload);
     for pkt in iso_packets {
-        pkt.write_be_bytes(&mut frame);
+        pkt.write_be_bytes(frame);
     }
 
+    let guard = shared.client_writer.lock();
+    let Some(writer_arc) = guard.as_ref().cloned() else {
+        return Err(io::Error::new(io::ErrorKind::NotConnected, "no client"));
+    };
+    drop(guard);
+
     let mut stream = writer_arc.lock();
-    stream.write_all(&frame)?;
+    stream.write_all(frame)?;
     stream.flush()
 }
 
