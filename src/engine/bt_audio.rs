@@ -19,10 +19,11 @@ use windows::Win32::System::Com::{
     CoUninitialize,
 };
 use windows::Win32::System::Threading::{
+    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW,
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, SetWaitableTimerEx,
     TIMER_ALL_ACCESS, WaitForSingleObject,
 };
-use windows::core::GUID;
+use windows::core::{GUID, w};
 
 use super::profile::ControllerProfile;
 use crate::emu::audio_device::SharedAudioBridge;
@@ -594,6 +595,29 @@ fn peak_u8(buf: &[f32]) -> u8 {
     (peak.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
+struct MmcssAudioGuard(HANDLE);
+
+impl MmcssAudioGuard {
+    fn enter() -> Option<Self> {
+        let mut task_index = 0u32;
+        unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task_index) }
+            .or_else(|_| {
+                let mut idx = 0u32;
+                unsafe { AvSetMmThreadCharacteristicsW(w!("Games"), &mut idx) }
+            })
+            .ok()
+            .map(Self)
+    }
+}
+
+impl Drop for MmcssAudioGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = AvRevertMmThreadCharacteristics(self.0);
+        }
+    }
+}
+
 fn bt_audio_worker_loop(
     device_path: String,
     output_report_len: usize,
@@ -604,6 +628,7 @@ fn bt_audio_worker_loop(
     telemetry: Arc<BtAudioTelemetry>,
     stop_flag: Arc<AtomicBool>,
 ) {
+    let _mmcss = MmcssAudioGuard::enter();
     let com_hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let com_owned = com_hr == S_OK || com_hr == S_FALSE;
 

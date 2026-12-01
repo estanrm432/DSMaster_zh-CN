@@ -16,9 +16,11 @@ use parking_lot::Mutex;
 use tracing::{debug, trace, warn};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Threading::{
+    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW,
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, SetWaitableTimerEx,
     TIMER_ALL_ACCESS, WaitForSingleObject,
 };
+use windows::core::w;
 
 use super::driver::DEFAULT_USBIP_PORT;
 use crate::emu::audio_device::{SharedAudioBridge, db_q8_to_linear};
@@ -66,6 +68,7 @@ const ERR_ECONNRESET: i32 = -104;
 const USBIP_HEADER_SIZE: usize = 48;
 const MAX_OUT_TRANSFER_BYTES: usize = 65_536;
 const MAX_ISO_PACKETS: usize = 128;
+const ISO_CLOCK_RESET_THRESHOLD: Duration = Duration::from_millis(50);
 
 /// Configuration for a single virtual DualSense USB device slot.
 #[derive(Debug, Clone)]
@@ -145,9 +148,9 @@ struct ControlState {
     idle_rate: u8,
     protocol: u8,
     spk_mute: bool,
-    spk_vol_q8: i16,
+    spk_vol_q8: [i16; 4],
     mic_mute: bool,
-    mic_vol_q8: i16,
+    mic_vol_q8: [i16; 2],
     sample_rate: u32,
 }
 
@@ -159,9 +162,9 @@ impl Default for ControlState {
             idle_rate: 0,
             protocol: 1, // Report protocol
             spk_mute: false,
-            spk_vol_q8: 0,
+            spk_vol_q8: [0; 4],
             mic_mute: false,
-            mic_vol_q8: 0,
+            mic_vol_q8: [0; 2],
             sample_rate: 48_000,
         }
     }
@@ -528,6 +531,9 @@ impl VirtualDualSenseSlot {
                 // UAC 1.0 Feature Unit 2 (4ch Speaker/Haptics) & Feature Unit 5 (2ch Mic) on Interface 0
                 if recipient == 1 && iface == 0 && (unit_id == 2 || unit_id == 5) {
                     let is_spk = unit_id == 2;
+                    let cn = (w_value & 0xFF) as u8;
+                    let max_ch: u8 = if is_spk { 4 } else { 2 };
+                    let valid_vol_cn = cn == 0 || cn == 0xFF || (1..=max_ch).contains(&cn);
                     return match (b_request, cs) {
                         // SET_CUR Mute (0x01)
                         (0x01, 0x01) if !dir_in => {
@@ -550,13 +556,21 @@ impl VirtualDualSenseSlot {
                         }
                         // SET_CUR Volume (0x02)
                         (0x01, 0x02) if !dir_in => {
+                            if !valid_vol_cn {
+                                return (ERR_EPIPE, 0, Vec::new());
+                            }
                             if out_data.len() >= 2 {
                                 let v = i16::from_le_bytes([out_data[0], out_data[1]]);
                                 let mut ctl = self.control.lock();
-                                if is_spk {
-                                    ctl.spk_vol_q8 = v;
+                                let vols: &mut [i16] = if is_spk {
+                                    &mut ctl.spk_vol_q8
                                 } else {
-                                    ctl.mic_vol_q8 = v;
+                                    &mut ctl.mic_vol_q8
+                                };
+                                if cn == 0 || cn == 0xFF {
+                                    vols.fill(v);
+                                } else {
+                                    vols[(cn - 1) as usize] = v;
                                 }
                             }
                             (0, transfer_buffer_length, Vec::new())
@@ -564,7 +578,18 @@ impl VirtualDualSenseSlot {
                         // GET_CUR Volume
                         (0x81, 0x02) if dir_in => {
                             let ctl = self.control.lock();
-                            let v = if is_spk { ctl.spk_vol_q8 } else { ctl.mic_vol_q8 };
+                            let vols: &[i16] = if is_spk {
+                                &ctl.spk_vol_q8
+                            } else {
+                                &ctl.mic_vol_q8
+                            };
+                            let v = if cn == 0 {
+                                vols[0]
+                            } else if (1..=max_ch).contains(&cn) {
+                                vols[(cn - 1) as usize]
+                            } else {
+                                return (ERR_EPIPE, 0, Vec::new());
+                            };
                             let mut b = v.to_le_bytes().to_vec();
                             b.truncate(max_len);
                             let len = b.len() as u32;
@@ -572,6 +597,9 @@ impl VirtualDualSenseSlot {
                         }
                         // GET_MIN Volume (-64 dB = -0x4000)
                         (0x82, 0x02) if dir_in => {
+                            if !valid_vol_cn {
+                                return (ERR_EPIPE, 0, Vec::new());
+                            }
                             let mut b = (-0x4000_i16).to_le_bytes().to_vec();
                             b.truncate(max_len);
                             let len = b.len() as u32;
@@ -579,6 +607,9 @@ impl VirtualDualSenseSlot {
                         }
                         // GET_MAX Volume (0 dB = 0x0000)
                         (0x83, 0x02) if dir_in => {
+                            if !valid_vol_cn {
+                                return (ERR_EPIPE, 0, Vec::new());
+                            }
                             let mut b = 0_i16.to_le_bytes().to_vec();
                             b.truncate(max_len);
                             let len = b.len() as u32;
@@ -586,6 +617,9 @@ impl VirtualDualSenseSlot {
                         }
                         // GET_RES Volume (1 dB = 0x0100)
                         (0x84, 0x02) if dir_in => {
+                            if !valid_vol_cn {
+                                return (ERR_EPIPE, 0, Vec::new());
+                            }
                             let mut b = 0x0100_i16.to_le_bytes().to_vec();
                             b.truncate(max_len);
                             let len = b.len() as u32;
@@ -947,8 +981,10 @@ fn run_urb_loop(stream: &mut TcpStream, slot: &VirtualDualSenseSlot, shared: &Se
     let mut hdr = [0u8; USBIP_HEADER_SIZE];
     let mut out_buf: Vec<u8> = Vec::with_capacity(4096);
     let mut iso_buf: Vec<u8> = Vec::with_capacity(1024);
-    let mut out_clock = Instant::now();
-    let mut in_clock = Instant::now();
+    let mut out_clock = Instant::now()
+        .checked_sub(Duration::from_secs(1))
+        .unwrap_or_else(Instant::now);
+    let mut in_clock = out_clock;
 
     while !shared.shutdown.load(Ordering::Acquire) {
         if stream.read_exact(&mut hdr).is_err() {
@@ -1023,15 +1059,19 @@ fn run_urb_loop(stream: &mut TcpStream, slot: &VirtualDualSenseSlot, shared: &Se
                     // Isochronous OUT EP 0x01 (4ch 48kHz Speaker/Haptics)
                     (EP_ISO_OUT, USBIP_DIR_OUT) if !packets.is_empty() => {
                         if let Some(br) = slot.config.audio_bridge.as_ref() {
-                            let (gain, muted) = {
+                            let (gains, muted) = {
                                 let ctl = slot.control.lock();
-                                (db_q8_to_linear(ctl.spk_vol_q8), ctl.spk_mute)
+                                (ctl.spk_vol_q8.map(db_q8_to_linear), ctl.spk_mute)
                             };
                             for pkt in &mut packets {
                                 let start = pkt.offset as usize;
                                 let end = start.saturating_add(pkt.length as usize);
                                 if end <= out_buf.len() {
-                                    br.push_speaker_i16_quad(&out_buf[start..end], gain, muted);
+                                    br.push_speaker_i16_quad_gains(
+                                        &out_buf[start..end],
+                                        gains,
+                                        muted,
+                                    );
                                 }
                                 pkt.actual_length = pkt.length;
                                 pkt.status = 0;
@@ -1043,7 +1083,7 @@ fn run_urb_loop(stream: &mut TcpStream, slot: &VirtualDualSenseSlot, shared: &Se
                             }
                         }
                         let now = Instant::now();
-                        if out_clock < now {
+                        if now.saturating_duration_since(out_clock) > ISO_CLOCK_RESET_THRESHOLD {
                             out_clock = now;
                         }
                         out_clock += Duration::from_millis(packets.len() as u64);
@@ -1057,7 +1097,7 @@ fn run_urb_loop(stream: &mut TcpStream, slot: &VirtualDualSenseSlot, shared: &Se
                     // Isochronous IN EP 0x82 (2ch 48kHz Mic)
                     (EP_ISO_IN, USBIP_DIR_IN) if !packets.is_empty() => {
                         let now = Instant::now();
-                        if in_clock < now {
+                        if now.saturating_duration_since(in_clock) > ISO_CLOCK_RESET_THRESHOLD {
                             in_clock = now;
                         }
                         in_clock += Duration::from_millis(packets.len() as u64);
@@ -1187,11 +1227,35 @@ impl Drop for HighResTimer {
     }
 }
 
+struct MmcssAudioGuard(HANDLE);
+
+impl MmcssAudioGuard {
+    fn enter() -> Option<Self> {
+        let mut task_index = 0u32;
+        unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task_index) }
+            .or_else(|_| {
+                let mut idx = 0u32;
+                unsafe { AvSetMmThreadCharacteristicsW(w!("Games"), &mut idx) }
+            })
+            .ok()
+            .map(Self)
+    }
+}
+
+impl Drop for MmcssAudioGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = AvRevertMmThreadCharacteristics(self.0);
+        }
+    }
+}
+
 fn iso_pacer_loop(
     slot: Arc<VirtualDualSenseSlot>,
     shared: Arc<ServerShared>,
     stop: Arc<AtomicBool>,
 ) {
+    let _mmcss = MmcssAudioGuard::enter();
     let timer = HighResTimer::new();
     let mut silence_buf: Vec<u8> = Vec::with_capacity(4096);
     while !stop.load(Ordering::Acquire) && !shared.shutdown.load(Ordering::Acquire) {
@@ -1247,11 +1311,11 @@ fn iso_pacer_loop(
                 total_bytes += aligned as usize;
             }
             if let Some(br) = slot.config.audio_bridge.as_ref() {
-                let (gain, muted) = {
+                let (gains, muted) = {
                     let ctl = slot.control.lock();
-                    (db_q8_to_linear(ctl.mic_vol_q8), ctl.mic_mute)
+                    (ctl.mic_vol_q8.map(db_q8_to_linear), ctl.mic_mute)
                 };
-                br.pull_mic_i16_stereo(total_bytes / 4, gain, muted, &mut silence_buf);
+                br.pull_mic_i16_stereo_gains(total_bytes / 4, gains, muted, &mut silence_buf);
             } else {
                 silence_buf.clear();
                 silence_buf.resize(total_bytes, 0);
@@ -1287,7 +1351,7 @@ fn iso_pacer_loop(
             Some(d) => d
                 .saturating_duration_since(now_after)
                 .as_micros()
-                .clamp(250, 1_000) as u64,
+                .clamp(50, 1_000) as u64,
             None => 1_000,
         };
         if let Some(t) = timer.as_ref() {
@@ -2124,5 +2188,158 @@ mod tests {
         assert!(!bridge.speaker_endpoint_open.load(Ordering::Acquire));
         assert!(bridge.speaker_ring.lock().is_empty());
         assert!(bridge.haptics_ring.lock().is_empty());
+    }
+
+    #[test]
+    fn usbip_uac_per_channel_volume_controls_and_quad_scaling() {
+        let bridge = Arc::new(SharedAudioBridge::new());
+        let server = UsbipServer::bind(0).unwrap();
+        let slot = server.add_slot(VirtualDualSenseConfig {
+            audio_bridge: Some(Arc::clone(&bridge)),
+            ..Default::default()
+        });
+
+        let mut client = connect_client(server.port());
+        assert_eq!(import_bus_id(&mut client, slot.bus_id()), 0);
+
+        // Set Feature Unit 2 (4ch Speaker/Haptics) volumes independently:
+        // ch1 (FL) = -6 dB (-0x0600), ch2 (FR) = -12 dB (-0x0C00), ch3 (RL) = 0 dB, ch4 (RR) = -64 dB (silent)
+        let spk_vols: [(u8, i16); 4] = [
+            (1, -0x0600),
+            (2, -0x0C00),
+            (3, 0x0000),
+            (4, -0x4000),
+        ];
+        let mut seq = 1u32;
+        for (cn, vol) in spk_vols {
+            send_cmd_submit(
+                &mut client,
+                seq,
+                slot.dev_id(),
+                USBIP_DIR_OUT,
+                0,
+                2,
+                [0x21, 0x01, cn, 0x02, 0x00, 0x02, 2, 0],
+                &vol.to_le_bytes(),
+            );
+            let (_, st, _, _) = read_ret_submit(&mut client, false);
+            assert_eq!(st, 0);
+            seq += 1;
+        }
+
+        // Verify GET_CUR returns each channel's independent volume.
+        for (cn, expected) in spk_vols {
+            send_cmd_submit(
+                &mut client,
+                seq,
+                slot.dev_id(),
+                USBIP_DIR_IN,
+                0,
+                2,
+                [0xA1, 0x81, cn, 0x02, 0x00, 0x02, 2, 0],
+                &[],
+            );
+            let (_, st, len, data) = read_ret_submit(&mut client, true);
+            assert_eq!((st, len), (0, 2));
+            assert_eq!(i16::from_le_bytes([data[0], data[1]]), expected);
+            seq += 1;
+        }
+
+        // Verify out-of-range channel (cn = 5) stalls with ERR_EPIPE on FU 2.
+        send_cmd_submit(
+            &mut client,
+            seq,
+            slot.dev_id(),
+            USBIP_DIR_IN,
+            0,
+            2,
+            [0xA1, 0x81, 5, 0x02, 0x00, 0x02, 2, 0],
+            &[],
+        );
+        let (_, st, len, _) = read_ret_submit(&mut client, true);
+        assert_eq!((st, len), (ERR_EPIPE, 0));
+        seq += 1;
+
+        // Verify Feature Unit 5 (2ch Mic) per-channel SET_CUR/GET_CUR and out-of-range cn = 3 stall.
+        for (cn, vol) in [(1u8, -0x0300_i16), (2u8, -0x0900_i16)] {
+            send_cmd_submit(
+                &mut client,
+                seq,
+                slot.dev_id(),
+                USBIP_DIR_OUT,
+                0,
+                2,
+                [0x21, 0x01, cn, 0x02, 0x00, 0x05, 2, 0],
+                &vol.to_le_bytes(),
+            );
+            let (_, st, _, _) = read_ret_submit(&mut client, false);
+            assert_eq!(st, 0);
+            seq += 1;
+
+            send_cmd_submit(
+                &mut client,
+                seq,
+                slot.dev_id(),
+                USBIP_DIR_IN,
+                0,
+                2,
+                [0xA1, 0x81, cn, 0x02, 0x00, 0x05, 2, 0],
+                &[],
+            );
+            let (_, st, len, data) = read_ret_submit(&mut client, true);
+            assert_eq!((st, len), (0, 2));
+            assert_eq!(i16::from_le_bytes([data[0], data[1]]), vol);
+            seq += 1;
+        }
+        send_cmd_submit(
+            &mut client,
+            seq,
+            slot.dev_id(),
+            USBIP_DIR_IN,
+            0,
+            2,
+            [0xA1, 0x81, 3, 0x02, 0x00, 0x05, 2, 0],
+            &[],
+        );
+        let (_, st, len, _) = read_ret_submit(&mut client, true);
+        assert_eq!((st, len), (ERR_EPIPE, 0));
+        seq += 1;
+
+        // Send a 4-channel quad ISO OUT packet with identical amplitude (+0.5) on all 4 channels
+        // and confirm FL/FR (speaker) and RL/RR (haptics) scale independently per channel.
+        let mut iso_out = Vec::with_capacity(USBIP_HEADER_SIZE + 384 + 16);
+        let mut hdr = [0u8; USBIP_HEADER_SIZE];
+        hdr[0..4].copy_from_slice(&USBIP_CMD_SUBMIT.to_be_bytes());
+        hdr[4..8].copy_from_slice(&seq.to_be_bytes());
+        hdr[8..12].copy_from_slice(&slot.dev_id().to_be_bytes());
+        hdr[12..16].copy_from_slice(&USBIP_DIR_OUT.to_be_bytes());
+        hdr[16..20].copy_from_slice(&EP_ISO_OUT.to_be_bytes());
+        hdr[24..28].copy_from_slice(&384u32.to_be_bytes());
+        hdr[32..36].copy_from_slice(&1u32.to_be_bytes());
+        iso_out.extend_from_slice(&hdr);
+        for _ in 0..48 {
+            for _ in 0..4 {
+                iso_out.extend_from_slice(&16384_i16.to_le_bytes());
+            }
+        }
+        IsoPacketDesc {
+            offset: 0,
+            length: 384,
+            actual_length: 0,
+            status: 0,
+        }
+        .write_be_bytes(&mut iso_out);
+        client.write_all(&iso_out).unwrap();
+        let mut ret_out = [0u8; USBIP_HEADER_SIZE + 16];
+        client.read_exact(&mut ret_out).unwrap();
+
+        let (fl, fr) = bridge.speaker_ring.lock()[0];
+        let (rl, rr) = bridge.haptics_ring.lock()[0];
+        let expected_fl = 0.5 * db_q8_to_linear(-0x0600);
+        let expected_fr = 0.5 * db_q8_to_linear(-0x0C00);
+        assert!((fl - expected_fl).abs() < 1e-3, "FL={fl}, expected={expected_fl}");
+        assert!((fr - expected_fr).abs() < 1e-3, "FR={fr}, expected={expected_fr}");
+        assert!((rl - 0.5).abs() < 1e-3, "RL={rl}, expected=0.5");
+        assert!(rr.abs() < 1e-5, "RR={rr}, expected=0.0");
     }
 }

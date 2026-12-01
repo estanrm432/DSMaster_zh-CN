@@ -17,9 +17,11 @@ use parking_lot::Mutex;
 use tracing::{debug, trace, warn};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Threading::{
+    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW,
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, SetWaitableTimerEx,
     TIMER_ALL_ACCESS, WaitForSingleObject,
 };
+use windows::core::w;
 
 
 use super::dualsense::driver::{attach_local, detach_port, is_usbip_win2_installed};
@@ -46,6 +48,7 @@ const ERR_ECONNRESET: i32 = -104;
 const USBIP_HEADER_SIZE: usize = 48;
 const MAX_OUT_TRANSFER_BYTES: usize = 65_536;
 const MAX_ISO_PACKETS: usize = 128;
+const ISO_CLOCK_RESET_THRESHOLD: Duration = Duration::from_millis(50);
 
 const EP_ISO_OUT: u32 = 1;
 const EP_ISO_IN: u32 = 2;
@@ -251,15 +254,31 @@ impl SharedAudioBridge {
 
     /// Pushes 4-channel 16-bit LE Quadraphonic DualSense PCM (`[FL, FR, RL, RR]`, 8 bytes/frame):
     /// Front L/R feeds `speaker_ring`; Rear L/R feeds `haptics_ring` for native DualSense haptics.
+    #[allow(dead_code)]
     pub fn push_speaker_i16_quad(&self, bytes: &[u8], gain: f32, muted: bool) {
-        let scale = if muted { 0.0 } else { gain } / 32768.0;
+        self.push_speaker_i16_quad_gains(bytes, [gain; 4], muted);
+    }
+
+    /// Pushes 4-channel 16-bit LE Quadraphonic DualSense PCM (`[FL, FR, RL, RR]`, 8 bytes/frame)
+    /// with independent per-channel linear gains `[FL, FR, RL, RR]`.
+    pub fn push_speaker_i16_quad_gains(&self, bytes: &[u8], gains: [f32; 4], muted: bool) {
+        let scale = if muted {
+            [0.0; 4]
+        } else {
+            [
+                gains[0] / 32768.0,
+                gains[1] / 32768.0,
+                gains[2] / 32768.0,
+                gains[3] / 32768.0,
+            ]
+        };
         let mut spk_ring = self.speaker_ring.lock();
         let mut hap_ring = self.haptics_ring.lock();
         for frame in bytes.chunks_exact(8) {
-            let fl = i16::from_le_bytes([frame[0], frame[1]]) as f32 * scale;
-            let fr = i16::from_le_bytes([frame[2], frame[3]]) as f32 * scale;
-            let rl = i16::from_le_bytes([frame[4], frame[5]]) as f32 * scale;
-            let rr = i16::from_le_bytes([frame[6], frame[7]]) as f32 * scale;
+            let fl = i16::from_le_bytes([frame[0], frame[1]]) as f32 * scale[0];
+            let fr = i16::from_le_bytes([frame[2], frame[3]]) as f32 * scale[1];
+            let rl = i16::from_le_bytes([frame[4], frame[5]]) as f32 * scale[2];
+            let rr = i16::from_le_bytes([frame[6], frame[7]]) as f32 * scale[3];
             if spk_ring.len() >= RING_CAP_FRAMES {
                 spk_ring.pop_front();
             }
@@ -367,6 +386,7 @@ impl SharedAudioBridge {
 
     /// Pulls `frame_count` mono mic samples and duplicates each into a 2-channel 16-bit LE frame
     /// (`4 * frame_count` bytes) for the composite DualSense UAC 1.0 2ch AudioStreaming IN pipe.
+    #[allow(dead_code)]
     pub fn pull_mic_i16_stereo(
         &self,
         frame_count: usize,
@@ -374,16 +394,29 @@ impl SharedAudioBridge {
         muted: bool,
         out_bytes: &mut Vec<u8>,
     ) {
+        self.pull_mic_i16_stereo_gains(frame_count, [gain; 2], muted, out_bytes);
+    }
+
+    /// Pulls `frame_count` mono mic samples into a 2-channel 16-bit LE frame (`4 * frame_count`
+    /// bytes) with independent left/right linear channel gains.
+    pub fn pull_mic_i16_stereo_gains(
+        &self,
+        frame_count: usize,
+        gains: [f32; 2],
+        muted: bool,
+        out_bytes: &mut Vec<u8>,
+    ) {
         out_bytes.clear();
         out_bytes.reserve(frame_count * 4);
         let mut ring = self.mic_ring.lock();
-        let scale = if muted { 0.0 } else { gain } * 32767.0;
+        let scale_l = if muted { 0.0 } else { gains[0] } * 32767.0;
+        let scale_r = if muted { 0.0 } else { gains[1] } * 32767.0;
         for _ in 0..frame_count {
             let s = ring.pop_front().unwrap_or(0.0);
-            let pcm = (s * scale).round().clamp(-32768.0, 32767.0) as i16;
-            let le = pcm.to_le_bytes();
-            out_bytes.extend_from_slice(&le);
-            out_bytes.extend_from_slice(&le);
+            let pcm_l = (s * scale_l).round().clamp(-32768.0, 32767.0) as i16;
+            let pcm_r = (s * scale_r).round().clamp(-32768.0, 32767.0) as i16;
+            out_bytes.extend_from_slice(&pcm_l.to_le_bytes());
+            out_bytes.extend_from_slice(&pcm_r.to_le_bytes());
         }
     }
 }
@@ -1102,8 +1135,10 @@ fn run_urb_loop(stream: &mut TcpStream, shared: &AudioServerShared) {
     let mut hdr = [0u8; USBIP_HEADER_SIZE];
     let mut out_buf: Vec<u8> = Vec::with_capacity(4096);
     let mut iso_buf: Vec<u8> = Vec::with_capacity(1024);
-    let mut out_clock = Instant::now();
-    let mut in_clock = Instant::now();
+    let mut out_clock = Instant::now()
+        .checked_sub(Duration::from_secs(1))
+        .unwrap_or_else(Instant::now);
+    let mut in_clock = out_clock;
 
     while !shared.shutdown.load(Ordering::Acquire) {
         if stream.read_exact(&mut hdr).is_err() {
@@ -1187,7 +1222,7 @@ fn run_urb_loop(stream: &mut TcpStream, shared: &AudioServerShared) {
                             pkt.status = 0;
                         }
                         let now = Instant::now();
-                        if out_clock < now {
+                        if now.saturating_duration_since(out_clock) > ISO_CLOCK_RESET_THRESHOLD {
                             out_clock = now;
                         }
                         out_clock += Duration::from_millis(packets.len() as u64);
@@ -1200,7 +1235,7 @@ fn run_urb_loop(stream: &mut TcpStream, shared: &AudioServerShared) {
                     }
                     (EP_ISO_IN, USBIP_DIR_IN) if !packets.is_empty() => {
                         let now = Instant::now();
-                        if in_clock < now {
+                        if now.saturating_duration_since(in_clock) > ISO_CLOCK_RESET_THRESHOLD {
                             in_clock = now;
                         }
                         in_clock += Duration::from_millis(packets.len() as u64);
@@ -1281,7 +1316,31 @@ impl Drop for HighResTimer {
     }
 }
 
+struct MmcssAudioGuard(HANDLE);
+
+impl MmcssAudioGuard {
+    fn enter() -> Option<Self> {
+        let mut task_index = 0u32;
+        unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task_index) }
+            .or_else(|_| {
+                let mut idx = 0u32;
+                unsafe { AvSetMmThreadCharacteristicsW(w!("Games"), &mut idx) }
+            })
+            .ok()
+            .map(Self)
+    }
+}
+
+impl Drop for MmcssAudioGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = AvRevertMmThreadCharacteristics(self.0);
+        }
+    }
+}
+
 fn iso_pacer_loop(shared: Arc<AudioServerShared>, stop: Arc<AtomicBool>) {
+    let _mmcss = MmcssAudioGuard::enter();
     let timer = HighResTimer::new();
     let mut pcm_buf: Vec<u8> = Vec::with_capacity(4096);
     while !stop.load(Ordering::Acquire) && !shared.shutdown.load(Ordering::Acquire) {
@@ -1375,7 +1434,7 @@ fn iso_pacer_loop(shared: Arc<AudioServerShared>, stop: Arc<AtomicBool>) {
             Some(d) => d
                 .saturating_duration_since(now_after)
                 .as_micros()
-                .clamp(250, 1_000) as u64,
+                .clamp(50, 1_000) as u64,
             None => 1_000,
         };
         if let Some(t) = timer.as_ref() {

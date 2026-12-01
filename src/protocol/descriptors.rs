@@ -201,14 +201,16 @@ pub const CONFIG_DESCRIPTOR: [u8; 228] = [
     10, 0x24, 0x01, 0x00, 0x01, 74, 0, 2, 1, 2,
     // Input Terminal 1: USB Streaming -> 4ch Quadraphonic (FL, FR, RL, RR: wChannelConfig = 0x0033) (12B)
     12, 0x24, 0x02, 1, 0x01, 0x01, 0, 4, 0x33, 0x00, 0, 0,
-    // Feature Unit 2: 4ch Speaker/Haptics Mute + Volume (12B: bControlSize = 1, master + 4 ch)
-    12, 0x24, 0x06, 2, 1, 1, 0x03, 0x00, 0x00, 0x00, 0x00, 0,
+    // Feature Unit 2: 4ch Speaker/Haptics (12B: bControlSize = 1, master Mute + 4ch per-channel Volume)
+    // Matches real DualSense USB AudioControl so Windows exposes 4-channel IAudioEndpointVolume (FL/FR/RL/RR).
+    12, 0x24, 0x06, 2, 1, 1, 0x01, 0x02, 0x02, 0x02, 0x02, 0,
     // Output Terminal 3: Speaker (0x0301) (9B)
     9, 0x24, 0x03, 3, 0x01, 0x03, 0, 2, 0,
-    // Input Terminal 4: Microphone (0x0201), 2ch Stereo (wChannelConfig = 0x0003) (12B)
-    12, 0x24, 0x02, 4, 0x01, 0x02, 0, 2, 0x03, 0x00, 0, 0,
-    // Feature Unit 5: 2ch Mic Mute + Volume (10B: bControlSize = 1, master + 2 ch)
-    10, 0x24, 0x06, 5, 4, 1, 0x03, 0x00, 0x00, 0,
+    // Input Terminal 4: Headset (0x0402), 2ch Stereo (wChannelConfig = 0x0003) (12B)
+    // Matches real DualSense so Windows exposes "Headset Microphone" instead of generic "Microphone".
+    12, 0x24, 0x02, 4, 0x02, 0x04, 0, 2, 0x03, 0x00, 0, 0,
+    // Feature Unit 5: 2ch Mic (10B: bControlSize = 1, master Mute + 2ch per-channel Volume)
+    10, 0x24, 0x06, 5, 4, 1, 0x01, 0x02, 0x02, 0,
     // Output Terminal 6: Microphone -> USB Streaming (0x0101) (9B)
     9, 0x24, 0x03, 6, 0x01, 0x01, 0, 5, 0,
 
@@ -332,10 +334,14 @@ mod tests {
         assert_eq!(w_total, CONFIG_DESCRIPTOR.len());
         assert_eq!(CONFIG_DESCRIPTOR[4], 4); // 4 interfaces (MI_00..MI_02 Audio + MI_03 HID)
 
-        // Walk every sub-descriptor cleanly and confirm HID descriptor is on Interface 3 (MI_03).
+        // Walk every sub-descriptor cleanly and confirm HID descriptor is on Interface 3 (MI_03)
+        // and UAC 1.0 AudioControl units match real DualSense per-channel controls & headset mic.
         let mut off = 0usize;
         let mut found_hid_desc = false;
         let mut found_hid_iface_3 = false;
+        let mut found_fu2 = false;
+        let mut found_it4_headset = false;
+        let mut found_fu5 = false;
         while off < CONFIG_DESCRIPTOR.len() {
             let b_len = CONFIG_DESCRIPTOR[off] as usize;
             let b_type = CONFIG_DESCRIPTOR[off + 1];
@@ -347,11 +353,40 @@ mod tests {
                 assert_eq!(&CONFIG_DESCRIPTOR[off..off + b_len], &HID_DESCRIPTOR);
                 found_hid_desc = true;
             }
+            if b_type == 0x24 && b_len >= 4 {
+                let subtype = CONFIG_DESCRIPTOR[off + 2];
+                let unit_id = CONFIG_DESCRIPTOR[off + 3];
+                // Feature Unit 2: master Mute (0x01) + 4ch per-channel Volume (0x02)
+                if subtype == 0x06 && unit_id == 2 {
+                    assert_eq!(b_len, 12);
+                    assert_eq!(&CONFIG_DESCRIPTOR[off + 6..off + 11], &[0x01, 0x02, 0x02, 0x02, 0x02]);
+                    found_fu2 = true;
+                }
+                // Input Terminal 4: Headset (0x0402)
+                if subtype == 0x02 && unit_id == 4 {
+                    assert_eq!(b_len, 12);
+                    let terminal_type = u16::from_le_bytes([
+                        CONFIG_DESCRIPTOR[off + 4],
+                        CONFIG_DESCRIPTOR[off + 5],
+                    ]);
+                    assert_eq!(terminal_type, 0x0402);
+                    found_it4_headset = true;
+                }
+                // Feature Unit 5: master Mute (0x01) + 2ch per-channel Volume (0x02)
+                if subtype == 0x06 && unit_id == 5 {
+                    assert_eq!(b_len, 10);
+                    assert_eq!(&CONFIG_DESCRIPTOR[off + 6..off + 9], &[0x01, 0x02, 0x02]);
+                    found_fu5 = true;
+                }
+            }
             off += b_len;
         }
         assert_eq!(off, CONFIG_DESCRIPTOR.len());
         assert!(found_hid_iface_3, "expected HID interface on MI_03");
         assert!(found_hid_desc, "expected embedded HID class descriptor");
+        assert!(found_fu2, "expected Feature Unit 2 with 4ch per-channel volume controls");
+        assert!(found_it4_headset, "expected Input Terminal 4 with Headset type 0x0402");
+        assert!(found_fu5, "expected Feature Unit 5 with 2ch per-channel volume controls");
 
         let hid_rep_len = u16::from_le_bytes([HID_DESCRIPTOR[7], HID_DESCRIPTOR[8]]) as usize;
         assert_eq!(hid_rep_len, HID_REPORT_DESCRIPTOR.len());
