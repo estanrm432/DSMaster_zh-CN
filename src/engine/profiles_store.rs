@@ -7,6 +7,54 @@ use super::dsu::DEFAULT_DSU_PORT;
 use super::dsx_udp::DEFAULT_DSX_UDP_PORT;
 use super::profile::ControllerProfile;
 
+/// Selects which DualSense SVG artwork to display in custom notification popups.
+/// `AutoWhite` and `AutoBlack` automatically match DualSense vs DualSense Edge from USB/BT PID;
+/// manual variants let the user override both model and shell color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ControllerAppearance {
+    #[default]
+    AutoWhite,
+    AutoBlack,
+    DualSenseWhite,
+    DualSenseBlack,
+    DualSenseEdgeWhite,
+    DualSenseEdgeBlack,
+}
+
+impl ControllerAppearance {
+    pub const ALL: [Self; 6] = [
+        Self::AutoWhite,
+        Self::AutoBlack,
+        Self::DualSenseWhite,
+        Self::DualSenseBlack,
+        Self::DualSenseEdgeWhite,
+        Self::DualSenseEdgeBlack,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AutoWhite => "Auto (White)",
+            Self::AutoBlack => "Auto (Black)",
+            Self::DualSenseWhite => "DS White",
+            Self::DualSenseBlack => "DS Black",
+            Self::DualSenseEdgeWhite => "Edge White",
+            Self::DualSenseEdgeBlack => "Edge Black",
+        }
+    }
+
+    /// Resolves `(is_edge, is_black)` using the detected controller model when in Auto mode.
+    pub fn resolve(self, detected_is_edge: bool) -> (bool, bool) {
+        match self {
+            Self::AutoWhite => (detected_is_edge, false),
+            Self::AutoBlack => (detected_is_edge, true),
+            Self::DualSenseWhite => (false, false),
+            Self::DualSenseBlack => (false, true),
+            Self::DualSenseEdgeWhite => (true, false),
+            Self::DualSenseEdgeBlack => (true, true),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NamedProfile {
     pub name: String,
@@ -26,6 +74,10 @@ fn default_dsx_udp_port() -> u16 {
     DEFAULT_DSX_UDP_PORT
 }
 
+fn default_popup_scale() -> u16 {
+    100
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -43,6 +95,14 @@ pub struct AppConfig {
     pub notify_connect_disconnect: bool,
     #[serde(default = "default_true")]
     pub notify_low_battery: bool,
+    #[serde(default = "default_true")]
+    pub custom_popup_notifications: bool,
+    #[serde(default = "default_true")]
+    pub popup_sound_enabled: bool,
+    #[serde(default = "default_popup_scale")]
+    pub popup_scale_percent: u16,
+    #[serde(default)]
+    pub controller_appearance: ControllerAppearance,
     #[serde(default)]
     pub bt_idle_disconnect_mins: u16,
     #[serde(default)]
@@ -68,6 +128,10 @@ impl Default for AppConfig {
             notifications_enabled: true,
             notify_connect_disconnect: true,
             notify_low_battery: true,
+            custom_popup_notifications: true,
+            popup_sound_enabled: true,
+            popup_scale_percent: 100,
+            controller_appearance: ControllerAppearance::AutoWhite,
             bt_idle_disconnect_mins: 0,
             dsu_enabled: false,
             dsu_port: default_dsu_port(),

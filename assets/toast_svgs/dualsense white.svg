@@ -1,0 +1,284 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 520" width="800" height="520">
+  <defs>
+    
+    <linearGradient id="shell-left" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="55%" stop-color="#f0f2f6" />
+      <stop offset="100%" stop-color="#d5dae3" />
+    </linearGradient>
+    <linearGradient id="shell-right" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="55%" stop-color="#f0f2f6" />
+      <stop offset="100%" stop-color="#d5dae3" />
+    </linearGradient>
+
+    
+    <linearGradient id="touchpad-grad" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#fafbfd" />
+      <stop offset="45%" stop-color="#eef1f6" />
+      <stop offset="100%" stop-color="#dfe4ec" />
+    </linearGradient>
+
+    
+    <linearGradient id="chassis-grad" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#2b2f38" />
+      <stop offset="45%" stop-color="#1d2027" />
+      <stop offset="100%" stop-color="#14161b" />
+    </linearGradient>
+
+    
+    <linearGradient id="bumper-grad" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#3a3f4a" />
+      <stop offset="50%" stop-color="#1e2128" />
+      <stop offset="100%" stop-color="#121418" />
+    </linearGradient>
+
+    
+    <radialGradient id="stick-well" cx="50%" cy="45%" r="55%">
+      <stop offset="0%" stop-color="#0d0f13" />
+      <stop offset="75%" stop-color="#191c22" />
+      <stop offset="100%" stop-color="#2c303a" />
+    </radialGradient>
+    <radialGradient id="stick-rim" cx="45%" cy="35%" r="60%">
+      <stop offset="0%" stop-color="#454b57" />
+      <stop offset="65%" stop-color="#272b33" />
+      <stop offset="100%" stop-color="#171a1f" />
+    </radialGradient>
+    <radialGradient id="stick-cap" cx="45%" cy="38%" r="60%">
+      <stop offset="0%" stop-color="#22262e" />
+      <stop offset="75%" stop-color="#2c313b" />
+      <stop offset="100%" stop-color="#1b1e24" />
+    </radialGradient>
+
+    
+    <linearGradient id="btn-grad" x1="30%" y1="0%" x2="70%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="60%" stop-color="#ebedf2" />
+      <stop offset="100%" stop-color="#d2d7e0" />
+    </linearGradient>
+
+    
+    <linearGradient id="led-blue" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#4d88ff" />
+      <stop offset="50%" stop-color="#1f5cff" />
+      <stop offset="100%" stop-color="#1540d6" />
+    </linearGradient>
+    <filter id="led-glow" x="-40%" y="-20%" width="180%" height="140%">
+      <feGaussianBlur stdDeviation="3.2" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+    <filter id="player-led-glow" x="-50%" y="-100%" width="200%" height="300%">
+      <feGaussianBlur stdDeviation="2.5" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  
+  <g id="shoulder-buttons">
+    <path d="M 184,104 C 184,84 202,70 232,68 C 254,67 268,72 272,86 L 266,104 Z" fill="url(#bumper-grad)" />
+    <path d="M 616,104 C 616,84 598,70 568,68 C 546,67 532,72 528,86 L 534,104 Z" fill="url(#bumper-grad)" />
+  </g>
+
+  
+  <g id="black-chassis">
+    <path d="M 280,140
+             L 520,140
+             L 648,452
+             C 638,462 622,464 606,458
+             C 596,454 584,432 568,402
+             C 548,365 530,334 504,328
+             L 296,328
+             C 270,334 252,365 232,402
+             C 216,432 204,454 194,458
+             C 178,464 162,462 152,452 Z" fill="url(#chassis-grad)" />
+  </g>
+
+  
+  <g id="white-shell">
+    
+    <path d="M 292,82
+             C 242,84 194,92 172,110
+             C 145,158 122,250 120,342
+             C 118,404 134,444 156,455
+             C 170,450 182,428 194,396
+             C 216,338 234,274 264,232
+             C 280,210 296,204 312,196
+             L 292,82 Z" fill="url(#shell-left)" stroke="#cfd5df" stroke-width="1" />
+
+    
+    <path d="M 508,82
+             C 558,84 606,92 628,110
+             C 655,158 678,250 680,342
+             C 682,404 666,444 644,455
+             C 630,450 618,428 606,396
+             C 584,338 566,274 536,232
+             C 520,210 504,204 488,196
+             L 508,82 Z" fill="url(#shell-right)" stroke="#cfd5df" stroke-width="1" />
+  </g>
+
+  
+  <g id="touchpad-assembly">
+    
+    <path d="M 288,80
+             Q 400,70 512,80
+             L 492,196
+             Q 488,212 470,212
+             L 330,212
+             Q 312,212 308,196 Z" fill="#15181e" />
+
+    
+    <path d="M 290,85 L 309,191" stroke="url(#led-blue)" stroke-width="4.5" stroke-linecap="round" filter="url(#led-glow)" />
+    <path d="M 510,85 L 491,191" stroke="url(#led-blue)" stroke-width="4.5" stroke-linecap="round" filter="url(#led-glow)" />
+
+    
+    <path d="M 294,81
+             Q 400,72 506,81
+             L 487,191
+             Q 484,205 469,205
+             L 331,205
+             Q 316,205 313,191 Z" fill="url(#touchpad-grad)" stroke="#d0d6e0" stroke-width="1" />
+
+    
+    <rect x="392" y="211" width="16" height="3" rx="1.5" fill="#e6f0ff" filter="url(#player-led-glow)" />
+  </g>
+
+  
+  <g id="system-buttons">
+    
+    <g transform="translate(268, 120) rotate(-11)">
+      <rect x="-5.5" y="-12" width="11" height="24" rx="5.5" fill="url(#btn-grad)" stroke="#9da4b0" stroke-width="1.2" />
+    </g>
+    
+    <g stroke="#9ba2ae" stroke-width="1.5" stroke-linecap="round">
+      <line x1="264" y1="98" x2="264" y2="103" />
+      <line x1="259" y1="100" x2="261" y2="104" />
+      <line x1="269" y1="100" x2="267" y2="104" />
+    </g>
+
+    
+    <g transform="translate(532, 120) rotate(11)">
+      <rect x="-5.5" y="-12" width="11" height="24" rx="5.5" fill="url(#btn-grad)" stroke="#9da4b0" stroke-width="1.2" />
+    </g>
+    
+    <g stroke="#9ba2ae" stroke-width="1.5" stroke-linecap="round">
+      <line x1="531" y1="98" x2="539" y2="98" />
+      <line x1="531" y1="101.5" x2="539" y2="101.5" />
+      <line x1="531" y1="105" x2="539" y2="105" />
+    </g>
+  </g>
+
+  
+  <g id="d-pad" transform="translate(226, 184)">
+    
+    <path d="M -13,-37 C -13,-44 -8,-48 0,-48 C 8,-48 13,-44 13,-37 L 13,-20 C 13,-16 4,-7 0,-7 C -4,-7 -13,-16 -13,-20 Z" fill="url(#btn-grad)" stroke="#9ca3af" stroke-width="1.4" />
+    <polygon points="0,-37 -4.5,-29 4.5,-29" fill="#9ca3af" />
+
+    
+    <path d="M -13,37 C -13,44 -8,48 0,48 C 8,48 13,44 13,37 L 13,20 C 13,16 4,7 0,7 C -4,7 -13,16 -13,20 Z" fill="url(#btn-grad)" stroke="#9ca3af" stroke-width="1.4" />
+    <polygon points="0,37 -4.5,29 4.5,29" fill="#9ca3af" />
+
+    
+    <path d="M -37,-13 C -44,-13 -48,-8 -48,0 C -48,8 -44,13 -37,13 L -20,13 C -16,13 -7,4 -7,0 C -7,-4 -16,-13 -20,-13 Z" fill="url(#btn-grad)" stroke="#9ca3af" stroke-width="1.4" />
+    <polygon points="-37,0 -29,-4.5 -29,4.5" fill="#9ca3af" />
+
+    
+    <path d="M 37,-13 C 44,-13 48,-8 48,0 C 48,8 44,13 37,13 L 20,13 C 16,13 7,4 7,0 C 7,-4 16,-13 20,-13 Z" fill="url(#btn-grad)" stroke="#9ca3af" stroke-width="1.4" />
+    <polygon points="37,0 29,-4.5 29,4.5" fill="#9ca3af" />
+  </g>
+
+  
+  <g id="face-buttons" transform="translate(574, 184)">
+    
+    <g transform="translate(0, -39)">
+      <circle r="18" fill="url(#btn-grad)" stroke="#9ca3af" stroke-width="1.4" />
+      <circle r="14.5" fill="none" stroke="#ffffff" stroke-width="1" opacity="0.7" />
+      <polygon points="0,-9 -9.5,7 9.5,7" fill="none" stroke="#8c939e" stroke-width="2" stroke-linejoin="round" />
+    </g>
+
+    
+    <g transform="translate(0, 39)">
+      <circle r="18" fill="url(#btn-grad)" stroke="#9ca3af" stroke-width="1.4" />
+      <circle r="14.5" fill="none" stroke="#ffffff" stroke-width="1" opacity="0.7" />
+      <g stroke="#8c939e" stroke-width="2.1" stroke-linecap="round">
+        <line x1="-7.5" y1="-7.5" x2="7.5" y2="7.5" />
+        <line x1="7.5" y1="-7.5" x2="-7.5" y2="7.5" />
+      </g>
+    </g>
+
+    
+    <g transform="translate(-39, 0)">
+      <circle r="18" fill="url(#btn-grad)" stroke="#9ca3af" stroke-width="1.4" />
+      <circle r="14.5" fill="none" stroke="#ffffff" stroke-width="1" opacity="0.7" />
+      <rect x="-7.5" y="-7.5" width="15" height="15" rx="1" fill="none" stroke="#8c939e" stroke-width="2" />
+    </g>
+
+    
+    <g transform="translate(39, 0)">
+      <circle r="18" fill="url(#btn-grad)" stroke="#9ca3af" stroke-width="1.4" />
+      <circle r="14.5" fill="none" stroke="#ffffff" stroke-width="1" opacity="0.7" />
+      <circle r="8.5" fill="none" stroke="#8c939e" stroke-width="2" />
+    </g>
+  </g>
+
+  
+  <g id="thumbsticks">
+    
+    <g transform="translate(314, 266)">
+      <circle r="37" fill="url(#stick-well)" stroke="#323741" stroke-width="1.5" />
+      <circle r="30" fill="url(#stick-rim)" stroke="#111317" stroke-width="1.2" />
+      <circle r="21" fill="url(#stick-cap)" stroke="#3a404c" stroke-width="1" />
+    </g>
+
+    
+    <g transform="translate(486, 266)">
+      <circle r="37" fill="url(#stick-well)" stroke="#323741" stroke-width="1.5" />
+      <circle r="30" fill="url(#stick-rim)" stroke="#111317" stroke-width="1.2" />
+      <circle r="21" fill="url(#stick-cap)" stroke="#3a404c" stroke-width="1" />
+    </g>
+  </g>
+
+  
+  <g id="center-controls">
+    
+    <g fill="#0c0e12">
+      <circle cx="380" cy="227" r="2.4" />
+      <circle cx="390" cy="227" r="2.4" />
+      <circle cx="400" cy="227" r="2.4" />
+      <circle cx="410" cy="227" r="2.4" />
+      <circle cx="420" cy="227" r="2.4" />
+      <circle cx="385" cy="236" r="2.4" />
+      <circle cx="395" cy="236" r="2.4" />
+      <circle cx="405" cy="236" r="2.4" />
+      <circle cx="415" cy="236" r="2.4" />
+    </g>
+
+    
+    <g transform="translate(400, 268)" fill="#101216" stroke="#3c424e" stroke-width="0.9">
+      
+      <path d="M -3,-13 L -3,11 L 2,13 L 2,-7 C 5,-6 7,-4 7,-1 C 7,2 5,3 3,2 L 3,7 C 9,8 13,5 13,-1 C 13,-7 8,-10 -3,-13 Z" />
+      
+      <path d="M -15,6 C -17,7 -17,10 -12,11 C -9,12 -6,11 -4,10 L -4,6 L -10,8 C -11,8 -11,7 -10,7 L -4,5 L -4,1 Z" />
+      <path d="M 4,8 L 12,5 C 16,4 19,6 17,9 C 16,11 12,12 8,11 L 4,10 Z" />
+    </g>
+
+    
+    <rect x="388" y="295" width="24" height="6.5" rx="3.25" fill="#2d323b" stroke="#454c59" stroke-width="1" />
+
+    
+    <g transform="translate(400, 311)" stroke="#555c69" stroke-width="1.2" fill="none" stroke-linecap="round">
+      <rect x="-2" y="-4" width="4" height="6" rx="2" />
+      <path d="M -4,0 A 4,4 0 0 0 4,0" />
+      <line x1="0" y1="4" x2="0" y2="6" />
+      <line x1="-4.5" y1="-3.5" x2="4.5" y2="4.5" />
+    </g>
+
+    
+    <circle cx="400" cy="322" r="1.4" fill="#0b0d10" />
+  </g>
+</svg>

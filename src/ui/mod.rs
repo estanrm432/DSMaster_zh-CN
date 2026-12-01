@@ -2,6 +2,7 @@ mod controller_view;
 mod dualsense_paths;
 mod icons;
 pub mod theme;
+mod toast;
 mod widgets;
 
 use std::cell::RefCell;
@@ -35,6 +36,7 @@ use self::theme::{
     WARN_BORDER, WARN_SURFACE, WELL_BG, ZONE_BLUE, ZONE_SECONDARY, color, color_alpha, hsv_to_rgb,
     rgb_to_hsv, rgb_to_u32,
 };
+use self::toast::{ToastPayload, show_toast_popup};
 use self::widgets::{
     SLIDER_SLOTS, danger_button, deadzone_showcase, drawer_nav_item, driver_status_pill,
     hue_slider_bar, icon_rail_item, info_kv_tile, meter_row,
@@ -55,7 +57,8 @@ use crate::engine::profile::{
     RemappableButton, ResponseCurve, StickTuning, TriggerPreset, format_key_combo,
 };
 use crate::engine::profiles_store::{
-    AppConfig, NamedProfile, config_path, load_config, open_config_dir, save_config,
+    AppConfig, ControllerAppearance, NamedProfile, config_path, load_config, open_config_dir,
+    save_config,
 };
 use crate::engine::session::is_low_battery_alert;
 use crate::engine::{Engine, SeqLock, TelemetrySnapshot};
@@ -422,7 +425,7 @@ impl DsMasterView {
                     if eng_changed || !view.handles.is_empty() {
                         view.read_snapshots();
                     }
-                    view.check_notifications();
+                    view.check_notifications(cx);
                     let cur_tray_batt = view.current_tray_battery();
                     if eng_changed || cur_tray_batt != view.last_tray_battery {
                         view.last_tray_battery = cur_tray_batt;
@@ -598,10 +601,46 @@ impl DsMasterView {
         }
     }
 
-    fn check_notifications(&mut self) {
-        let mut current: HashMap<u64, &TelemetrySnapshot> = HashMap::new();
-        for snap in &self.snapshots {
-            if snap.session_id != 0 {
+    fn active_toast_led_rgb(&self, snap: Option<&TelemetrySnapshot>) -> [u8; 3] {
+        if let Some(rgb) = snap.and_then(|s| s.active_lightbar_rgb) {
+            return rgb;
+        }
+        let prof = self.config.active_settings();
+        if prof.override_lightbar {
+            return prof.lightbar_rgb;
+        }
+        [31, 92, 255]
+    }
+
+    fn sample_toast_payload(&self, play_sound: bool) -> ToastPayload {
+        let snap = self.selected_snapshot().copied();
+        ToastPayload {
+            is_edge: snap.map(|s| s.is_edge).unwrap_or(true),
+            appearance: self.config.controller_appearance,
+            connected: true,
+            transport: snap.map(|s| s.transport).unwrap_or(Transport::Bluetooth),
+            battery_percent: snap
+                .filter(|s| s.battery_status != BatteryStatus::Unknown)
+                .map(|s| s.battery_percent)
+                .or(Some(85)),
+            battery_status: snap
+                .map(|s| s.battery_status)
+                .filter(|&st| st != BatteryStatus::Unknown)
+                .unwrap_or(BatteryStatus::Discharging),
+            led_rgb: self.active_toast_led_rgb(snap.as_ref()),
+            play_sound,
+            scale_percent: self.config.popup_scale_percent.clamp(50, 200),
+        }
+    }
+
+    fn show_connection_popup(&mut self, payload: ToastPayload, _cx: &mut Context<Self>) {
+        show_toast_popup(payload);
+    }
+
+    fn check_notifications(&mut self, cx: &mut Context<Self>) {
+        let mut current: HashMap<u64, TelemetrySnapshot> = HashMap::new();
+        for &snap in &self.snapshots {
+            if snap.session_id != 0 && snap.active {
                 current.insert(snap.session_id, snap);
             }
         }
@@ -610,6 +649,12 @@ impl DsMasterView {
         let notify_all = self.config.notifications_enabled;
         let notify_conn = notify_all && self.config.notify_connect_disconnect;
         let notify_low = notify_all && self.config.notify_low_battery;
+        let use_custom_popup = self.config.custom_popup_notifications;
+        let appearance = self.config.controller_appearance;
+        let play_sound = self.config.popup_sound_enabled;
+        let scale_percent = self.config.popup_scale_percent.clamp(50, 200);
+
+        let mut pending_popups: Vec<ToastPayload> = Vec::new();
 
         // Detect newly connected controllers. Wait briefly for the first battery
         // reading from the HID input loop before firing the connect notification.
@@ -628,7 +673,24 @@ impl DsMasterView {
                         >= CONNECT_NOTIFY_BATTERY_WAIT
                 {
                     info.connect_notified = true;
-                    if let Some(tray) = &self.tray {
+                    if use_custom_popup {
+                        let batt_pct = if snap.battery_status == BatteryStatus::Unknown {
+                            None
+                        } else {
+                            Some(snap.battery_percent)
+                        };
+                        pending_popups.push(ToastPayload {
+                            is_edge: snap.is_edge,
+                            appearance,
+                            connected: true,
+                            transport: snap.transport,
+                            battery_percent: batt_pct,
+                            battery_status: snap.battery_status,
+                            led_rgb: self.active_toast_led_rgb(Some(snap)),
+                            play_sound,
+                            scale_percent,
+                        });
+                    } else if let Some(tray) = &self.tray {
                         let model = if snap.is_edge {
                             "DualSense Edge"
                         } else {
@@ -656,7 +718,19 @@ impl DsMasterView {
             self.known_sessions.remove(&sid);
             self.low_battery_notified.remove(&sid);
             if notify_conn && info.connect_notified {
-                if let Some(tray) = &self.tray {
+                if use_custom_popup {
+                    pending_popups.push(ToastPayload {
+                        is_edge: info.is_edge,
+                        appearance,
+                        connected: false,
+                        transport: info.transport,
+                        battery_percent: None,
+                        battery_status: BatteryStatus::Unknown,
+                        led_rgb: self.active_toast_led_rgb(None),
+                        play_sound,
+                        scale_percent,
+                    });
+                } else if let Some(tray) = &self.tray {
                     let model = if info.is_edge {
                         "DualSense Edge"
                     } else {
@@ -669,6 +743,10 @@ impl DsMasterView {
                     tray.show_notification(format!("{model} Disconnected"), tr, false);
                 }
             }
+        }
+
+        for payload in pending_popups {
+            self.show_connection_popup(payload, cx);
         }
 
         // Detect low battery transitions with 5% hysteresis.
@@ -7493,8 +7571,76 @@ impl DsMasterView {
         let notif_on = self.config.notifications_enabled;
         let notif_conn_on = self.config.notify_connect_disconnect;
         let notif_low_on = self.config.notify_low_battery;
+        let custom_popup_on = self.config.custom_popup_notifications;
+        let popup_sound_on = self.config.popup_sound_enabled;
+        let cur_appearance = self.config.controller_appearance;
+        let cur_popup_scale = self.config.popup_scale_percent.clamp(50, 200);
 
-        let power_notif_card = section_card("Notifications")
+        let mut appearance_pills = div().flex().flex_wrap().gap_1();
+        for opt in ControllerAppearance::ALL {
+            appearance_pills = appearance_pills.child(
+                pill_button(
+                    SharedString::from(format!("set-appear-{}", opt.label())),
+                    opt.label(),
+                    cur_appearance == opt,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.config.controller_appearance = opt;
+                    this.commit_config(cx);
+                    let payload = this.sample_toast_payload(false);
+                    this.show_connection_popup(payload, cx);
+                })),
+            );
+        }
+
+        let mut scale_pills = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .child(subtle_button("set-popup-scale-dec", "−").on_click(cx.listener(
+                |this, _, _, cx| {
+                    let cur = this.config.popup_scale_percent.clamp(50, 200);
+                    this.config.popup_scale_percent = cur.saturating_sub(10).max(50);
+                    this.commit_config(cx);
+                    let payload = this.sample_toast_payload(false);
+                    this.show_connection_popup(payload, cx);
+                },
+            )));
+        for pct in [75u16, 100, 125, 150, 175, 200] {
+            scale_pills = scale_pills.child(
+                pill_button(
+                    SharedString::from(format!("set-popup-scale-{pct}")),
+                    format!("{pct}%"),
+                    cur_popup_scale == pct,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.config.popup_scale_percent = pct;
+                    this.commit_config(cx);
+                    let payload = this.sample_toast_payload(false);
+                    this.show_connection_popup(payload, cx);
+                })),
+            );
+        }
+        scale_pills = scale_pills.child(subtle_button("set-popup-scale-inc", "+").on_click(
+            cx.listener(|this, _, _, cx| {
+                let cur = this.config.popup_scale_percent.clamp(50, 200);
+                this.config.popup_scale_percent = (cur + 10).min(200);
+                this.commit_config(cx);
+                let payload = this.sample_toast_payload(false);
+                this.show_connection_popup(payload, cx);
+            }),
+        ));
+
+        let power_notif_card = section_card_with_action(
+            "Notifications",
+            subtle_button("set-test-popup", "Test popup").on_click(cx.listener(
+                |this, _, _, cx| {
+                    let payload = this.sample_toast_payload(this.config.popup_sound_enabled);
+                    this.show_connection_popup(payload, cx);
+                },
+            )),
+        )
             .flex_1()
             .child(
                 div()
@@ -7503,7 +7649,7 @@ impl DsMasterView {
                     .gap_2()
                     .child(setting_row(
                         "Desktop notifications",
-                        "Show native Windows notifications from the system tray",
+                        "Show notifications when controllers connect, disconnect, or run low",
                         toggle_switch("set-notif-all-sw", notif_on).on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.config.notifications_enabled =
@@ -7511,6 +7657,29 @@ impl DsMasterView {
                                 this.commit_config(cx);
                             },
                         )),
+                    ))
+                    .child(setting_row(
+                        "Custom popup notifications",
+                        "Use the modern controller overlay popup instead of default Windows notifications",
+                        toggle_switch("set-notif-custom-sw", notif_on && custom_popup_on).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.config.custom_popup_notifications =
+                                    !this.config.custom_popup_notifications;
+                                if this.config.custom_popup_notifications {
+                                    this.config.notifications_enabled = true;
+                                }
+                                this.commit_config(cx);
+                            }),
+                        ),
+                    ))
+                    .child(setting_row(
+                        "Popup sound effect",
+                        "Play the custom chime when the controller popup appears",
+                        toggle_switch("set-notif-sound-sw", custom_popup_on && popup_sound_on)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.config.popup_sound_enabled = !this.config.popup_sound_enabled;
+                                this.commit_config(cx);
+                            })),
                     ))
                     .child(setting_row(
                         "Connect & disconnect alerts",
@@ -7538,7 +7707,60 @@ impl DsMasterView {
                                 this.commit_config(cx);
                             }),
                         ),
-                    )),
+                    ))
+                    .child(
+                        div()
+                            .pt_2()
+                            .border_t_1()
+                            .border_color(color(BORDER))
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(color(TEXT))
+                                    .child("Popup controller artwork"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(color(TEXT_MUTED))
+                                    .child("Auto detects DualSense vs Edge; pick White/Black or override manually"),
+                            )
+                            .child(appearance_pills),
+                    )
+                    .child(
+                        div()
+                            .pt_2()
+                            .border_t_1()
+                            .border_color(color(BORDER))
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(color(TEXT))
+                                            .child("Popup size"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_family(FONT_MONO)
+                                            .text_color(color(TEXT_MUTED))
+                                            .child(format!("{cur_popup_scale}%")),
+                                    ),
+                            )
+                            .child(scale_pills),
+                    ),
             );
 
         let dsu_on = self.config.dsu_enabled;
