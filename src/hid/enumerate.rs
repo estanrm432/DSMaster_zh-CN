@@ -89,11 +89,22 @@ pub fn is_excluded_virtual_identifier(s: &str) -> bool {
     is_virtual_dualsense_str(s) || is_registered_virtual_serial(s)
 }
 
+/// Returns `true` if `id` identifies a Bluetooth HID or Bluetooth bus devnode.
+/// DSMaster's virtual DualSense is always USB, so walking past a Bluetooth bus into
+/// the underlying USB host controller (e.g. a Bluetooth dongle attached via `usbip-win2`)
+/// would falsely classify a physical Bluetooth controller as virtual.
+fn is_bluetooth_pnp_id(id: &str) -> bool {
+    let lower = id.to_ascii_lowercase();
+    lower.starts_with("bthenum\\")
+        || lower.starts_with("bth\\")
+        || lower.contains("{00001124-0000-1000-8000-00805f9b34fb}")
+}
+
 /// Walks up the Windows PnP devnode ancestor chain (up to 8 hops) for `instance_id` and
 /// returns `true` if any parent/ancestor devnode belongs to a virtual bus (`USBIP`, `VHF`)
 /// or matches a virtual DualSense serial/registry entry.
 fn has_virtual_pnp_ancestor(instance_id: &str) -> bool {
-    if instance_id.is_empty() {
+    if instance_id.is_empty() || is_bluetooth_pnp_id(instance_id) {
         return false;
     }
     let id_w = to_wide_null(instance_id);
@@ -119,7 +130,7 @@ fn has_virtual_pnp_ancestor(instance_id: &str) -> bool {
         buf.fill(0);
         if unsafe { CM_Get_Device_IDW(parent, &mut buf, 0) } == CR_SUCCESS {
             let parent_id = wide_to_string(&buf);
-            if parent_id.eq_ignore_ascii_case(r"HTREE\ROOT\0") {
+            if parent_id.eq_ignore_ascii_case(r"HTREE\ROOT\0") || is_bluetooth_pnp_id(&parent_id) {
                 break;
             }
             if is_excluded_virtual_identifier(&parent_id) {
@@ -434,15 +445,21 @@ mod tests {
         let physical_usb = r"USB\VID_054C&PID_0CE6\8&11403F6E&7&0000";
         let physical_hid = r"HID\VID_054C&PID_0CE6&MI_03\8&11403F6E&7&0000";
         let physical_bt = r"BTHENUM\{00001124-0000-1000-8000-00805F9B34FB}_VID&0002054C_PID&0CE6\8&123456&0&A1B2C3D4E5F6_C00000000";
+        let physical_bt_edge_hid = r"HID\{00001124-0000-1000-8000-00805F9B34FB}_VID&0002054C_PID&0DF2\5&255951E&0&0000";
         let physical_mac_serial = "a1:b2:c3:d4:e5:f6";
 
         assert!(!is_virtual_dualsense_str(physical_usb));
         assert!(!is_virtual_dualsense_str(physical_hid));
         assert!(!is_virtual_dualsense_str(physical_bt));
+        assert!(!is_virtual_dualsense_str(physical_bt_edge_hid));
         assert!(!is_virtual_dualsense_str(physical_mac_serial));
 
         assert!(!is_virtual_dualsense_instance(physical_usb));
         assert!(!is_virtual_dualsense_instance(physical_bt));
+        assert!(!is_virtual_dualsense_instance(physical_bt_edge_hid));
+        assert!(is_bluetooth_pnp_id(physical_bt));
+        assert!(is_bluetooth_pnp_id(physical_bt_edge_hid));
+        assert!(!is_bluetooth_pnp_id(physical_usb));
     }
 
     #[test]

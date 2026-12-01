@@ -361,7 +361,11 @@ impl Engine {
     pub fn telemetry_handles(&self) -> Vec<Arc<SeqLock<TelemetrySnapshot>>> {
         let mut guard = self.sessions.lock();
         guard.retain(|_, h| !h.is_finished());
-        guard.values().map(|h| Arc::clone(&h.telemetry)).collect()
+        guard
+            .values()
+            .filter(|h| h.telemetry.read().active)
+            .map(|h| Arc::clone(&h.telemetry))
+            .collect()
     }
 
     pub fn shutdown(&mut self) {

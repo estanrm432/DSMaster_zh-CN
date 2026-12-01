@@ -414,13 +414,23 @@ impl DsMasterView {
                     .await;
                 let res = weak_this.update(cx, |view, cx| {
                     let hotkey_changed = view.poll_hotkey_recording(cx);
-                    let eng_changed = view.sync_from_engine();
+                    let mut eng_changed = view.sync_from_engine();
                     let install_changed = view.poll_driver_install();
                     let update_check_changed = view.poll_update_check();
                     let update_install_changed = view.poll_update_install(cx);
                     let notice_expired = view.expire_status_notice();
                     if eng_changed || !view.handles.is_empty() {
                         view.read_snapshots();
+                        if view.snapshots.iter().any(|s| !s.active) {
+                            if let Some(engine) = &view.engine {
+                                view.handles = engine.telemetry_handles();
+                                if view.selected_idx >= view.handles.len() {
+                                    view.selected_idx = 0;
+                                }
+                                view.read_snapshots();
+                                eng_changed = true;
+                            }
+                        }
                     }
                     view.check_notifications();
                     let cur_tray_batt = view.current_tray_battery();
@@ -804,12 +814,13 @@ impl DsMasterView {
             Some((pct, chg)) => (Some(pct), chg),
             None => (None, false),
         };
+        let connected_count = self.snapshots.iter().filter(|s| s.active).count();
         TrayState {
             window_visible: !self.window_ctl.window_hidden.load(Ordering::Acquire),
             emulation: self.config.active_settings().emulation,
             cloak_enabled,
             hidhide_available: self.hidhide_available,
-            connected_count: self.handles.len(),
+            connected_count,
             battery_percent,
             battery_charging,
         }
