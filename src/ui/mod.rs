@@ -5203,6 +5203,9 @@ impl DsMasterView {
             let act = profile.action_map.get(src);
             let has_act = !act.is_none();
             let is_custom = win_mic_locked || dst != src || has_act;
+            if src.is_edge_only() && !snap.is_edge && !is_custom {
+                continue;
+            }
             let is_sel = self.selected_remap_src == Some(src);
             let badge_text = if win_mic_locked {
                 "Win Mic".to_owned()
@@ -5400,6 +5403,9 @@ impl DsMasterView {
                 ),
             );
             for dst in RemappableButton::SOURCES {
+                if dst.is_edge_only() && !snap.is_edge && cur_dst != dst {
+                    continue;
+                }
                 let active = cur_dst == dst;
                 dst_pills = dst_pills.child(
                     pill_button(
@@ -5507,7 +5513,7 @@ impl DsMasterView {
                 );
             }
 
-            let quick_hotkeys: [(&str, u16, u8); 8] = [
+            let quick_hotkeys: [(&str, u16, u8); 16] = [
                 ("Ctrl+Shift+M", 0x4D, MOD_CTRL | MOD_SHIFT),
                 ("Ctrl+Shift+D", 0x44, MOD_CTRL | MOD_SHIFT),
                 ("F13", 0x7C, 0),
@@ -5516,6 +5522,14 @@ impl DsMasterView {
                 ("F16", 0x7F, 0),
                 ("PrintScr", 0x2C, 0),
                 ("Alt+F10", 0x79, MOD_ALT),
+                ("LAlt", 0xA4, 0),
+                ("RAlt", 0xA5, 0),
+                ("LCtrl", 0xA2, 0),
+                ("RCtrl", 0xA3, 0),
+                ("LShift", 0xA0, 0),
+                ("RShift", 0xA1, 0),
+                ("Win", 0x5B, 0),
+                ("RWin", 0x5C, 0),
             ];
             let mut quick_hk_row = div().flex().flex_wrap().gap_1();
             for (label, vk, mods) in quick_hotkeys {

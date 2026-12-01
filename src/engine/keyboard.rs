@@ -19,6 +19,13 @@ const VK_MENU: u16 = 0x12; // Alt
 const VK_LWIN: u16 = 0x5B;
 const VK_ESCAPE: u16 = 0x1B;
 
+/// Minimum continuous release duration before a new rising edge can trigger a hotkey.
+/// Filters tactile switch contact bounce on both press and release (e.g. DualSense Edge Fn buttons)
+/// without adding any latency to the initial press.
+const MIN_RELEASE_DEBOUNCE: Duration = Duration::from_millis(40);
+/// Minimum interval between consecutive non-hold hotkey triggers on the same button.
+const MIN_TRIGGER_COOLDOWN: Duration = Duration::from_millis(60);
+
 #[derive(Debug, Clone, Copy)]
 struct QueuedMacroStep {
     vk: u16,
@@ -28,8 +35,10 @@ struct QueuedMacroStep {
 
 #[derive(Default)]
 pub struct KeyboardInjector {
-    prev_pressed: [bool; 18],
-    held_keys: [Option<(u16, u8)>; 18],
+    prev_pressed: [bool; RemappableButton::SOURCES.len()],
+    last_released_at: [Option<Instant>; RemappableButton::SOURCES.len()],
+    last_triggered_at: [Option<Instant>; RemappableButton::SOURCES.len()],
+    held_keys: [Option<(u16, u8)>; RemappableButton::SOURCES.len()],
     macro_queue: VecDeque<QueuedMacroStep>,
 }
 
@@ -46,6 +55,10 @@ impl KeyboardInjector {
             let pressed = states[idx];
             let was_pressed = self.prev_pressed[idx];
             self.prev_pressed[idx] = pressed;
+
+            if !pressed && was_pressed {
+                self.last_released_at[idx] = Some(now);
+            }
 
             let action = if src == RemappableButton::MicMute
                 && profile.mic_button_controls_windows_mic
@@ -72,7 +85,8 @@ impl KeyboardInjector {
                 }
             }
 
-            if pressed && !was_pressed {
+            if pressed && !was_pressed && self.should_accept_trigger(idx, now) {
+                self.last_triggered_at[idx] = Some(now);
                 match action {
                     ButtonAction::None => {}
                     ButtonAction::Key {
@@ -122,6 +136,21 @@ impl KeyboardInjector {
         }
     }
 
+    #[inline]
+    fn should_accept_trigger(&self, idx: usize, now: Instant) -> bool {
+        if let Some(released_at) = self.last_released_at[idx] {
+            if now.saturating_duration_since(released_at) < MIN_RELEASE_DEBOUNCE {
+                return false;
+            }
+        }
+        if let Some(triggered_at) = self.last_triggered_at[idx] {
+            if now.saturating_duration_since(triggered_at) < MIN_TRIGGER_COOLDOWN {
+                return false;
+            }
+        }
+        true
+    }
+
     pub fn release_all(&mut self) {
         for slot in &mut self.held_keys {
             if let Some((vk, mods)) = slot.take() {
@@ -129,7 +158,9 @@ impl KeyboardInjector {
             }
         }
         self.macro_queue.clear();
-        self.prev_pressed = [false; 18];
+        self.prev_pressed = [false; RemappableButton::SOURCES.len()];
+        self.last_released_at = [None; RemappableButton::SOURCES.len()];
+        self.last_triggered_at = [None; RemappableButton::SOURCES.len()];
     }
 }
 
@@ -139,7 +170,7 @@ impl Drop for KeyboardInjector {
     }
 }
 
-fn button_states(raw: &RawInputState) -> [bool; 18] {
+fn button_states(raw: &RawInputState) -> [bool; RemappableButton::SOURCES.len()] {
     let b = raw.buttons;
     let d_up = matches!(raw.dpad, DPad::North | DPad::NorthEast | DPad::NorthWest);
     let d_down = matches!(raw.dpad, DPad::South | DPad::SouthEast | DPad::SouthWest);
@@ -164,6 +195,10 @@ fn button_states(raw: &RawInputState) -> [bool; 18] {
         d_down,
         d_left,
         d_right,
+        b.contains(DualSenseButtons::EDGE_FN1),
+        b.contains(DualSenseButtons::EDGE_FN2),
+        b.contains(DualSenseButtons::EDGE_PADDLE_L),
+        b.contains(DualSenseButtons::EDGE_PADDLE_R),
     ]
 }
 
@@ -360,5 +395,57 @@ mod tests {
 
         let parsed: ActionMap = toml::from_str(&raw).unwrap();
         assert_eq!(parsed, map);
+    }
+
+    #[test]
+    fn edge_buttons_map_in_keyboard_states_and_action_map() {
+        let raw = RawInputState {
+            buttons: DualSenseButtons::EDGE_FN1 | DualSenseButtons::EDGE_PADDLE_R,
+            ..Default::default()
+        };
+        let states = button_states(&raw);
+        let idx = |b: RemappableButton| {
+            RemappableButton::SOURCES
+                .iter()
+                .position(|&s| s == b)
+                .unwrap()
+        };
+        assert!(states[idx(RemappableButton::EdgeFn1)]);
+        assert!(!states[idx(RemappableButton::EdgeFn2)]);
+        assert!(!states[idx(RemappableButton::EdgePaddleL)]);
+        assert!(states[idx(RemappableButton::EdgePaddleR)]);
+
+        let mut map = ActionMap::default();
+        map.set(
+            RemappableButton::EdgePaddleL,
+            ButtonAction::Media(MediaKey::PlayPause),
+        );
+        let serialized = toml::to_string_pretty(&map).unwrap();
+        assert!(serialized.contains("edge_paddle_l"));
+        let parsed: ActionMap = toml::from_str(&serialized).unwrap();
+        assert_eq!(parsed, map);
+    }
+
+    #[test]
+    fn hotkey_debounce_rejects_press_and_release_bounce() {
+        let mut inj = KeyboardInjector::default();
+        let t0 = Instant::now();
+        let idx = 18; // EdgeFn1
+
+        // Initial press fires immediately with zero latency.
+        assert!(inj.should_accept_trigger(idx, t0));
+        inj.last_triggered_at[idx] = Some(t0);
+
+        // Press bounce 8ms later (after brief 4ms dropout) is suppressed.
+        inj.last_released_at[idx] = Some(t0 + Duration::from_millis(4));
+        assert!(!inj.should_accept_trigger(idx, t0 + Duration::from_millis(8)));
+
+        // Release bounce after holding for 200ms (4ms after release) is suppressed.
+        let t_rel = t0 + Duration::from_millis(200);
+        inj.last_released_at[idx] = Some(t_rel);
+        assert!(!inj.should_accept_trigger(idx, t_rel + Duration::from_millis(4)));
+
+        // Genuine next press after 50ms release gap is accepted.
+        assert!(inj.should_accept_trigger(idx, t_rel + Duration::from_millis(50)));
     }
 }

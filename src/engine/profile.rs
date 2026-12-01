@@ -572,6 +572,8 @@ pub fn vk_label(vk: u16) -> String {
         0x2E => "Delete".to_owned(),
         0x30..=0x39 => ((vk as u8) as char).to_string(),
         0x41..=0x5A => ((vk as u8) as char).to_string(),
+        0x5B => "LWin".to_owned(),
+        0x5C => "RWin".to_owned(),
         0x60..=0x69 => format!("Num{}", vk - 0x60),
         0x6A => "Num*".to_owned(),
         0x6B => "Num+".to_owned(),
@@ -581,6 +583,12 @@ pub fn vk_label(vk: u16) -> String {
         0x70..=0x87 => format!("F{}", vk - 0x6F),
         0x90 => "NumLock".to_owned(),
         0x91 => "ScrLock".to_owned(),
+        0xA0 => "LShift".to_owned(),
+        0xA1 => "RShift".to_owned(),
+        0xA2 => "LCtrl".to_owned(),
+        0xA3 => "RCtrl".to_owned(),
+        0xA4 => "LAlt".to_owned(),
+        0xA5 => "RAlt".to_owned(),
         0xAD => "Vol Mute".to_owned(),
         0xAE => "Vol -".to_owned(),
         0xAF => "Vol +".to_owned(),
@@ -642,6 +650,14 @@ pub struct ActionMap {
     pub dpad_left: ButtonAction,
     #[serde(skip_serializing_if = "ButtonAction::is_none")]
     pub dpad_right: ButtonAction,
+    #[serde(skip_serializing_if = "ButtonAction::is_none")]
+    pub edge_fn1: ButtonAction,
+    #[serde(skip_serializing_if = "ButtonAction::is_none")]
+    pub edge_fn2: ButtonAction,
+    #[serde(skip_serializing_if = "ButtonAction::is_none")]
+    pub edge_paddle_l: ButtonAction,
+    #[serde(skip_serializing_if = "ButtonAction::is_none")]
+    pub edge_paddle_r: ButtonAction,
 }
 
 impl ActionMap {
@@ -667,6 +683,10 @@ impl ActionMap {
             RemappableButton::DpadDown => self.dpad_down,
             RemappableButton::DpadLeft => self.dpad_left,
             RemappableButton::DpadRight => self.dpad_right,
+            RemappableButton::EdgeFn1 => self.edge_fn1,
+            RemappableButton::EdgeFn2 => self.edge_fn2,
+            RemappableButton::EdgePaddleL => self.edge_paddle_l,
+            RemappableButton::EdgePaddleR => self.edge_paddle_r,
         }
     }
 
@@ -692,6 +712,10 @@ impl ActionMap {
             RemappableButton::DpadDown => self.dpad_down = action,
             RemappableButton::DpadLeft => self.dpad_left = action,
             RemappableButton::DpadRight => self.dpad_right = action,
+            RemappableButton::EdgeFn1 => self.edge_fn1 = action,
+            RemappableButton::EdgeFn2 => self.edge_fn2 = action,
+            RemappableButton::EdgePaddleL => self.edge_paddle_l = action,
+            RemappableButton::EdgePaddleR => self.edge_paddle_r = action,
         }
     }
 
@@ -725,10 +749,14 @@ pub enum RemappableButton {
     DpadDown,
     DpadLeft,
     DpadRight,
+    EdgeFn1,
+    EdgeFn2,
+    EdgePaddleL,
+    EdgePaddleR,
 }
 
 impl RemappableButton {
-    pub const SOURCES: [Self; 18] = [
+    pub const SOURCES: [Self; 22] = [
         Self::Cross,
         Self::Circle,
         Self::Square,
@@ -747,10 +775,14 @@ impl RemappableButton {
         Self::DpadDown,
         Self::DpadLeft,
         Self::DpadRight,
+        Self::EdgeFn1,
+        Self::EdgeFn2,
+        Self::EdgePaddleL,
+        Self::EdgePaddleR,
     ];
 
     #[allow(dead_code)]
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 23] = [
         Self::None,
         Self::Cross,
         Self::Circle,
@@ -770,6 +802,10 @@ impl RemappableButton {
         Self::DpadDown,
         Self::DpadLeft,
         Self::DpadRight,
+        Self::EdgeFn1,
+        Self::EdgeFn2,
+        Self::EdgePaddleL,
+        Self::EdgePaddleR,
     ];
 
     pub const TURBO_TARGETS: [Self; 14] = [
@@ -788,6 +824,14 @@ impl RemappableButton {
         Self::DpadLeft,
         Self::DpadRight,
     ];
+
+    #[inline]
+    pub const fn is_edge_only(self) -> bool {
+        matches!(
+            self,
+            Self::EdgeFn1 | Self::EdgeFn2 | Self::EdgePaddleL | Self::EdgePaddleR
+        )
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -810,6 +854,10 @@ impl RemappableButton {
             Self::DpadDown => "D-Down",
             Self::DpadLeft => "D-Left",
             Self::DpadRight => "D-Right",
+            Self::EdgeFn1 => "Fn L",
+            Self::EdgeFn2 => "Fn R",
+            Self::EdgePaddleL => "Paddle L",
+            Self::EdgePaddleR => "Paddle R",
         }
     }
 }
@@ -835,6 +883,10 @@ pub struct ButtonMap {
     pub dpad_down: RemappableButton,
     pub dpad_left: RemappableButton,
     pub dpad_right: RemappableButton,
+    pub edge_fn1: RemappableButton,
+    pub edge_fn2: RemappableButton,
+    pub edge_paddle_l: RemappableButton,
+    pub edge_paddle_r: RemappableButton,
 }
 
 impl Default for ButtonMap {
@@ -858,6 +910,10 @@ impl Default for ButtonMap {
             dpad_down: RemappableButton::DpadDown,
             dpad_left: RemappableButton::DpadLeft,
             dpad_right: RemappableButton::DpadRight,
+            edge_fn1: RemappableButton::EdgeFn1,
+            edge_fn2: RemappableButton::EdgeFn2,
+            edge_paddle_l: RemappableButton::EdgePaddleL,
+            edge_paddle_r: RemappableButton::EdgePaddleR,
         }
     }
 }
@@ -885,6 +941,10 @@ impl ButtonMap {
             RemappableButton::DpadDown => self.dpad_down,
             RemappableButton::DpadLeft => self.dpad_left,
             RemappableButton::DpadRight => self.dpad_right,
+            RemappableButton::EdgeFn1 => self.edge_fn1,
+            RemappableButton::EdgeFn2 => self.edge_fn2,
+            RemappableButton::EdgePaddleL => self.edge_paddle_l,
+            RemappableButton::EdgePaddleR => self.edge_paddle_r,
         }
     }
 
@@ -910,6 +970,10 @@ impl ButtonMap {
             RemappableButton::DpadDown => self.dpad_down = dst,
             RemappableButton::DpadLeft => self.dpad_left = dst,
             RemappableButton::DpadRight => self.dpad_right = dst,
+            RemappableButton::EdgeFn1 => self.edge_fn1 = dst,
+            RemappableButton::EdgeFn2 => self.edge_fn2 = dst,
+            RemappableButton::EdgePaddleL => self.edge_paddle_l = dst,
+            RemappableButton::EdgePaddleR => self.edge_paddle_r = dst,
         }
     }
 
