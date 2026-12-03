@@ -7715,8 +7715,23 @@ impl DsMasterView {
             "Notifications",
             subtle_button("set-test-popup", "Test popup").on_click(cx.listener(
                 |this, _, _, cx| {
-                    let payload = this.sample_toast_payload(this.config.popup_sound_enabled);
-                    this.show_connection_popup(payload, cx);
+                    if this.config.custom_popup_notifications {
+                        let payload = this.sample_toast_payload(this.config.popup_sound_enabled);
+                        this.show_connection_popup(payload, cx);
+                    } else if let Some(tray) = &this.tray {
+                        let sample = this.sample_toast_payload(false);
+                        let model = if sample.is_edge {
+                            "DualSense Edge"
+                        } else {
+                            "DualSense"
+                        };
+                        let body = format_connected_notification_body(
+                            sample.transport,
+                            sample.battery_percent.unwrap_or(85),
+                            sample.battery_status,
+                        );
+                        tray.show_notification(format!("{model} Connected"), body, false);
+                    }
                 },
             )),
         )
