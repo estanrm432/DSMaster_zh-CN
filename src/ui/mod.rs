@@ -1669,18 +1669,17 @@ impl DsMasterView {
         slider: ActiveSlider,
         cx: &mut Context<Self>,
     ) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
+        let mut col = div().flex().flex_col().gap_1();
+        if !title.is_empty() {
+            col = col.child(
                 div()
                     .text_size(px(13.0))
                     .font_weight(FontWeight::NORMAL)
                     .text_color(color(TEXT_SECONDARY))
                     .child(title),
-            )
-            .child(
+            );
+        }
+        col.child(
                 div()
                     .flex()
                     .items_start()
@@ -7651,6 +7650,7 @@ impl DsMasterView {
         let notif_low_on = self.config.notify_low_battery;
         let custom_popup_on = self.config.custom_popup_notifications;
         let popup_sound_on = self.config.popup_sound_enabled;
+        let popup_sound_active = custom_popup_on && popup_sound_on;
         let cur_popup_volume = self.config.popup_volume_percent.min(100);
         let cur_appearance = self.config.controller_appearance;
         let cur_popup_scale = self.config.popup_scale_percent.clamp(50, 200);
@@ -7751,25 +7751,35 @@ impl DsMasterView {
                             }),
                         ),
                     ))
-                    .child(setting_row(
-                        "Custom popup sound effect",
-                        "Play the custom chime when the controller popup appears",
-                        toggle_switch("set-notif-sound-sw", custom_popup_on && popup_sound_on)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.config.popup_sound_enabled = !this.config.popup_sound_enabled;
-                                this.commit_config(cx);
-                            })),
-                    ))
                     .child(
                         div()
-                            .pt_1()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                setting_row(
+                                    "Custom popup sound effect",
+                                    "Play the custom chime when the controller popup appears",
+                                    toggle_switch("set-notif-sound-sw", popup_sound_active)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.config.popup_sound_enabled =
+                                                !this.config.popup_sound_enabled;
+                                            this.commit_config(cx);
+                                        })),
+                                )
+                                .pb_0(),
+                            )
                             .child(self.render_slider_row_range(
-                                "Custom popup volume",
+                                "",
                                 format!("{cur_popup_volume}%"),
                                 cur_popup_volume as f32 / 100.0,
                                 "0%",
                                 "100%",
-                                ACCENT,
+                                if popup_sound_active {
+                                    ACCENT
+                                } else {
+                                    TEXT_MUTED
+                                },
                                 ActiveSlider::PopupVolume,
                                 cx,
                             )),
