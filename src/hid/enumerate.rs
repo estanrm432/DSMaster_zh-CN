@@ -158,9 +158,127 @@ pub struct DeviceInfo {
     pub product_id: u16,
     pub is_edge: bool,
     pub transport: Transport,
+    pub mac_address: Option<[u8; 6]>,
     pub input_report_len: usize,
     pub output_report_len: usize,
     pub feature_report_len: usize,
+}
+
+/// Parses a 6-byte MSB-first MAC address from either 12 raw hex digits (`a1b2c3d4e5f6`)
+/// or 6 byte pairs consistently separated by `:` or `-` (`a1:b2:c3:d4:e5:f6`, `A1-B2-C3-D4-E5-F6`).
+/// Returns `None` for malformed strings or all-zero MACs.
+pub fn parse_mac_str(s: &str) -> Option<[u8; 6]> {
+    let trimmed = s.trim();
+    let mut mac = [0u8; 6];
+    if trimmed.len() == 12 {
+        if !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        for i in 0..6 {
+            mac[i] = u8::from_str_radix(&trimmed[i * 2..i * 2 + 2], 16).ok()?;
+        }
+    } else if trimmed.len() == 17 {
+        let sep = trimmed.as_bytes()[2];
+        if sep != b':' && sep != b'-' {
+            return None;
+        }
+        let parts: Vec<&str> = trimmed.split(sep as char).collect();
+        if parts.len() != 6 {
+            return None;
+        }
+        for (i, part) in parts.iter().enumerate() {
+            if part.len() != 2 || !part.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            mac[i] = u8::from_str_radix(part, 16).ok()?;
+        }
+    } else {
+        return None;
+    }
+
+    if mac == [0; 6] {
+        None
+    } else {
+        Some(mac)
+    }
+}
+
+/// Extracts a 6-byte MSB-first Bluetooth MAC address from a Windows Bluetooth PnP ID or path
+/// (e.g. `BTHENUM\{...}\8&123456&0&A1B2C3D4E5F6_C00000000` or `BTHENUM\DEV_E8473A3F843C\...`).
+pub fn parse_bt_mac_from_pnp_id(id: &str) -> Option<[u8; 6]> {
+    if id.is_empty() {
+        return None;
+    }
+
+    // Check for `DEV_<12 hex>` segment (case-insensitive) after `\` or `#`.
+    for seg in id.split(['\\', '#']) {
+        if seg.len() >= 16 && seg[..4].eq_ignore_ascii_case("dev_") {
+            let candidate = &seg[4..16];
+            if seg.len() == 16 || matches!(seg.as_bytes()[16], b'_' | b'&' | b'\\' | b'#') {
+                if let Some(mac) = parse_mac_str(candidate) {
+                    return Some(mac);
+                }
+            }
+        }
+    }
+
+    // Check the final instance segment (after the last `\`, or `#`-delimited segments for device paths).
+    let last_seg = id.rsplit('\\').next()?;
+    let last_token = last_seg.rsplit('&').next()?;
+    let raw_mac = last_token.split('_').next()?;
+    if raw_mac.len() == 12 {
+        return parse_mac_str(raw_mac);
+    }
+
+    None
+}
+
+/// Attempts to resolve a Bluetooth HID device's 6-byte MSB-first MAC address from its
+/// instance ID, device path, or up to 4 PnP ancestor devnodes (typically `BTHENUM\...`).
+fn query_bt_pnp_mac(instance_id: &str, device_path: &str) -> Option<[u8; 6]> {
+    if let Some(mac) = parse_bt_mac_from_pnp_id(instance_id) {
+        return Some(mac);
+    }
+    if let Some(mac) = parse_bt_mac_from_pnp_id(device_path) {
+        return Some(mac);
+    }
+    if instance_id.is_empty() {
+        return None;
+    }
+
+    let id_w = to_wide_null(instance_id);
+    let mut devinst = 0u32;
+    let cr = unsafe {
+        CM_Locate_DevNodeW(
+            &mut devinst,
+            PCWSTR(id_w.as_ptr()),
+            CM_LOCATE_DEVNODE_NORMAL,
+        )
+    };
+    if cr != CR_SUCCESS {
+        return None;
+    }
+
+    let mut current = devinst;
+    let mut buf = [0u16; 512];
+    for _ in 0..4 {
+        let mut parent = 0u32;
+        if unsafe { CM_Get_Parent(&mut parent, current, 0) } != CR_SUCCESS || parent == 0 {
+            break;
+        }
+        buf.fill(0);
+        if unsafe { CM_Get_Device_IDW(parent, &mut buf, 0) } == CR_SUCCESS {
+            let parent_id = wide_to_string(&buf);
+            if parent_id.eq_ignore_ascii_case(r"HTREE\ROOT\0") {
+                break;
+            }
+            if let Some(mac) = parse_bt_mac_from_pnp_id(&parent_id) {
+                return Some(mac);
+            }
+        }
+        current = parent;
+    }
+    None
 }
 
 struct DevInfoSet(HDEVINFO);
@@ -308,11 +426,12 @@ pub fn inspect_hid_path(device_path: &str) -> Option<DeviceInfo> {
         return None;
     }
 
-    if let Some(serial) = query_serial_number(handle) {
-        if is_excluded_virtual_identifier(&serial) {
+    let serial = query_serial_number(handle);
+    if let Some(ref serial_str) = serial {
+        if is_excluded_virtual_identifier(serial_str) {
             debug!(
                 path = %device_path,
-                serial = %serial,
+                serial = %serial_str,
                 "Skipping virtual DualSense by HID serial number"
             );
             return None;
@@ -338,12 +457,20 @@ pub fn inspect_hid_path(device_path: &str) -> Option<DeviceInfo> {
             Transport::Usb
         };
 
+    let mac_address = if transport == Transport::Bluetooth {
+        query_bt_pnp_mac(&instance_id, device_path)
+            .or_else(|| serial.as_deref().and_then(parse_mac_str))
+    } else {
+        None
+    };
+
     Some(DeviceInfo {
         device_path: device_path.to_owned(),
         instance_id,
         product_id: attrs.ProductID,
         is_edge: attrs.ProductID == DUALSENSE_EDGE_PID,
         transport,
+        mac_address,
         input_report_len: caps.InputReportByteLength as usize,
         output_report_len: caps.OutputReportByteLength as usize,
         feature_report_len: caps.FeatureReportByteLength as usize,
@@ -513,5 +640,48 @@ mod tests {
         unregister_virtual_serial(serial);
         assert!(!is_registered_virtual_serial(serial));
         assert!(!is_excluded_virtual_identifier(instance));
+    }
+
+    #[test]
+    fn parse_mac_str_handles_common_formats_and_rejects_invalid() {
+        let expected = [0xA1, 0xB2, 0xC3, 0xD4, 0xE5, 0xF6];
+        assert_eq!(parse_mac_str("a1:b2:c3:d4:e5:f6"), Some(expected));
+        assert_eq!(parse_mac_str("A1-B2-C3-D4-E5-F6"), Some(expected));
+        assert_eq!(parse_mac_str("  a1b2c3d4e5f6  "), Some(expected));
+        assert_eq!(parse_mac_str("00:00:00:00:00:00"), None);
+        assert_eq!(parse_mac_str("000000000000"), None);
+        assert_eq!(parse_mac_str("a1:b2-c3:d4:e5:f6"), None);
+        assert_eq!(parse_mac_str("not-a-mac"), None);
+        assert_eq!(parse_mac_str("DSMASTER-VDS-01"), None);
+    }
+
+    #[test]
+    fn parse_bt_mac_from_pnp_id_extracts_bthenum_macs_and_ignores_non_macs() {
+        assert_eq!(
+            parse_bt_mac_from_pnp_id(
+                r"BTHENUM\{00001124-0000-1000-8000-00805F9B34FB}_VID&0002054C_PID&0CE6\8&123456&0&A1B2C3D4E5F6_C00000000"
+            ),
+            Some([0xA1, 0xB2, 0xC3, 0xD4, 0xE5, 0xF6])
+        );
+        assert_eq!(
+            parse_bt_mac_from_pnp_id(r"BTHENUM\DEV_E8473A3F843C\8&123456&0&BluetoothDevice_E8473A3F843C"),
+            Some([0xE8, 0x47, 0x3A, 0x3F, 0x84, 0x3C])
+        );
+        assert_eq!(
+            parse_bt_mac_from_pnp_id(
+                r"HID\{00001124-0000-1000-8000-00805F9B34FB}_VID&0002054C_PID&0DF2\5&255951E&0&0000"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_bt_mac_from_pnp_id(r"USB\VID_054C&PID_0CE6\8&11403F6E&7&0000"),
+            None
+        );
+        assert_eq!(
+            parse_bt_mac_from_pnp_id(
+                r"BTHENUM\{00001124-0000-1000-8000-00805F9B34FB}\8&123456&0&000000000000_C00000000"
+            ),
+            None
+        );
     }
 }

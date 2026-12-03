@@ -558,28 +558,6 @@ impl Default for SharedAudioBridge {
     }
 }
 
-/// Clean-room USB 1.1 Device Descriptor (18 bytes) for UAC 1.0 Virtual DualSense Audio.
-pub const AUDIO_DEVICE_DESCRIPTOR: [u8; 18] = [
-    18,                         // bLength
-    0x01,                       // bDescriptorType (Device)
-    0x10,                       // bcdUSB lo (1.10)
-    0x01,                       // bcdUSB hi
-    0x00,                       // bDeviceClass (defined at interface level)
-    0x00,                       // bDeviceSubClass
-    0x00,                       // bDeviceProtocol
-    64,                         // bMaxPacketSize0
-    (AUDIO_VID & 0xFF) as u8,   // idVendor lo
-    (AUDIO_VID >> 8) as u8,     // idVendor hi
-    (AUDIO_PID & 0xFF) as u8,   // idProduct lo
-    (AUDIO_PID >> 8) as u8,     // idProduct hi
-    0x00,                       // bcdDevice lo (1.00)
-    0x01,                       // bcdDevice hi
-    1,                          // iManufacturer
-    2,                          // iProduct
-    3,                          // iSerialNumber
-    1,                          // bNumConfigurations
-];
-
 /// Clean-room UAC 1.0 Configuration Descriptor (193 bytes total):
 /// - Interface 0: AudioControl (Header + Speaker IT1->FU2->OT3 + Mic IT4->FU5->OT6, CS length = 71B)
 /// - Interface 1: AudioStreaming OUT (48 kHz 16-bit Stereo, EP 0x01 ISO OUT 192B/ms)
@@ -1770,7 +1748,9 @@ mod tests {
 
     #[test]
     fn uac_descriptors_have_valid_structure_and_lengths() {
-        assert_eq!(AUDIO_DEVICE_DESCRIPTOR.len(), 18);
+        assert_eq!(VirtualAudioMode::Both.device_descriptor().len(), 18);
+        assert_eq!(VirtualAudioMode::SpeakerOnly.device_descriptor().len(), 18);
+        assert_eq!(VirtualAudioMode::MicOnly.device_descriptor().len(), 18);
         assert_eq!(AUDIO_CONFIG_DESCRIPTOR.len(), 193);
         assert_eq!(AUDIO_CONFIG_DESCRIPTOR[4], 3); // 3 interfaces
         assert_eq!(walk_config_descriptor(&AUDIO_CONFIG_DESCRIPTOR), 21);

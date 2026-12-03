@@ -31,9 +31,6 @@ pub const ZONE_BLUE: u32 = 0x3B82F6; // Native PlayStation lightbar default colo
 
 // Toned semantic colors (solid muted surfaces + quiet borders, zero neon rims)
 pub const SUCCESS: u32 = 0x4CC38A;
-pub const SUCCESS_SURFACE: u32 = 0x17241E;
-pub const SUCCESS_SURFACE_HOVER: u32 = 0x1D2F27;
-pub const SUCCESS_BORDER: u32 = 0x294B3B;
 
 pub const WARN: u32 = 0xE5A83B;
 pub const WARN_SURFACE: u32 = 0x272219;

@@ -1,6 +1,6 @@
 use std::ffi::c_void;
 
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use windows::Win32::Devices::Bluetooth::{
     BLUETOOTH_FIND_RADIO_PARAMS, BluetoothFindFirstRadio, BluetoothFindNextRadio,
     BluetoothFindRadioClose,
@@ -23,12 +23,36 @@ pub fn mac_to_bth_addr(mac: [u8; 6]) -> u64 {
         | (mac[5] as u64)
 }
 
+/// Converts Windows' `BTH_ADDR` (`u64`) representation back into a standard MSB-first
+/// 6-byte MAC address (`[b0, b1, b2, b3, b4, b5]`).
+#[inline]
+pub fn bth_addr_to_mac(addr: u64) -> [u8; 6] {
+    [
+        ((addr >> 40) & 0xFF) as u8,
+        ((addr >> 32) & 0xFF) as u8,
+        ((addr >> 24) & 0xFF) as u8,
+        ((addr >> 16) & 0xFF) as u8,
+        ((addr >> 8) & 0xFF) as u8,
+        (addr & 0xFF) as u8,
+    ]
+}
+
 /// Disconnects a Bluetooth device by its 6-byte MAC address via `IOCTL_BTH_DISCONNECT_DEVICE`
 /// on every local Windows Bluetooth radio.
 ///
 /// Dropping the ACL link causes a DualSense / DualSense Edge controller to power itself off
-/// immediately to conserve battery.
+/// immediately to conserve battery (or switch cleanly to wired mode when plugged into USB).
 pub fn disconnect_bluetooth_device(mac: [u8; 6]) -> Result<(), String> {
+    disconnect_bluetooth_device_inner(mac, true)
+}
+
+/// Best-effort Bluetooth disconnect that logs at `debug` level instead of `warn` when the
+/// device is already disconnected or no local Bluetooth radio accepts the disconnect.
+pub fn disconnect_bluetooth_device_quiet(mac: [u8; 6]) -> Result<(), String> {
+    disconnect_bluetooth_device_inner(mac, false)
+}
+
+fn disconnect_bluetooth_device_inner(mac: [u8; 6], warn_on_failure: bool) -> Result<(), String> {
     if mac == [0; 6] {
         return Err("Bluetooth MAC address unavailable".to_owned());
     }
@@ -86,13 +110,21 @@ pub fn disconnect_bluetooth_device(mac: [u8; 6]) -> Result<(), String> {
     if disconnected {
         Ok(())
     } else {
-        warn!(
-            mac = format!(
-                "{:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}",
-                mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
-            ),
-            "IOCTL_BTH_DISCONNECT_DEVICE did not succeed on any local Bluetooth radio"
+        let mac_str = format!(
+            "{:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}",
+            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
         );
+        if warn_on_failure {
+            warn!(
+                mac = %mac_str,
+                "IOCTL_BTH_DISCONNECT_DEVICE did not succeed on any local Bluetooth radio"
+            );
+        } else {
+            debug!(
+                mac = %mac_str,
+                "IOCTL_BTH_DISCONNECT_DEVICE did not succeed on any local Bluetooth radio"
+            );
+        }
         Err("Failed to disconnect Bluetooth device".to_owned())
     }
 }
@@ -104,11 +136,15 @@ mod tests {
     #[test]
     fn mac_to_bth_addr_packs_msb_first() {
         let mac = [0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF];
-        assert_eq!(mac_to_bth_addr(mac), 0x0000_AABB_CCDD_EEFF);
+        let packed = mac_to_bth_addr(mac);
+        assert_eq!(packed, 0x0000_AABB_CCDD_EEFF);
+        assert_eq!(bth_addr_to_mac(packed), mac);
+        assert_eq!(bth_addr_to_mac(mac_to_bth_addr([0; 6])), [0; 6]);
     }
 
     #[test]
     fn zero_mac_is_rejected() {
         assert!(disconnect_bluetooth_device([0; 6]).is_err());
+        assert!(disconnect_bluetooth_device_quiet([0; 6]).is_err());
     }
 }

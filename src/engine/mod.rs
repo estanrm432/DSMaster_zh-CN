@@ -19,13 +19,14 @@ pub use profiles_store::AppConfig;
 pub use seqlock::SeqLock;
 pub use telemetry::TelemetrySnapshot;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use arc_swap::ArcSwap;
-use crossbeam_channel::{Sender, bounded, select};
+use crossbeam_channel::{Sender, bounded, select, tick};
 use parking_lot::Mutex;
 use thiserror::Error;
 use tracing::{info, warn};
@@ -40,6 +41,7 @@ use crate::hid::{
     DeviceInfo, DualSenseDevice, HotPlugEvent, HotPlugMonitor, enumerate_dualsense_devices,
     inspect_hid_path,
 };
+use crate::protocol::Transport;
 
 #[derive(Debug, Error)]
 pub enum EngineError {
@@ -53,6 +55,8 @@ pub struct Engine {
     config: Arc<Mutex<AppConfig>>,
     profile: Arc<ArcSwap<ControllerProfile>>,
     sessions: Arc<Mutex<HashMap<String, ControllerSessionHandle>>>,
+    suppressed_bt: Arc<Mutex<HashMap<String, DeviceInfo>>>,
+    active_usb_macs: Arc<Mutex<HashMap<u64, [u8; 6]>>>,
     hidhide: Arc<HidHideManager>,
     cloak_enabled: Arc<AtomicBool>,
     bt_idle_disconnect_mins: Arc<AtomicU16>,
@@ -77,6 +81,8 @@ impl Engine {
         let config = Arc::new(Mutex::new(initial_config));
         let profile = Arc::new(ArcSwap::from_pointee(initial_profile));
         let sessions = Arc::new(Mutex::new(HashMap::new()));
+        let suppressed_bt = Arc::new(Mutex::new(HashMap::new()));
+        let active_usb_macs = Arc::new(Mutex::new(HashMap::new()));
         let hidhide = Arc::new(HidHideManager::new());
         let cloak_enabled = Arc::new(AtomicBool::new(cloak_flag));
         let bt_idle_disconnect_mins = Arc::new(AtomicU16::new(initial_bt_idle_mins));
@@ -110,13 +116,16 @@ impl Engine {
         };
         let backends = EmuBackends { vigem };
 
-        let initial_devices = enumerate_dualsense_devices()?;
+        let mut initial_devices = enumerate_dualsense_devices()?;
+        sort_devices_usb_first(&mut initial_devices);
         for info in initial_devices {
             try_attach_device(
                 info,
                 &backends,
                 &profile,
                 &sessions,
+                &suppressed_bt,
+                &active_usb_macs,
                 &topology_version,
                 &test_rumble,
                 &bt_audio_test,
@@ -126,7 +135,7 @@ impl Engine {
             );
         }
         if cloak_flag {
-            let ids = collect_instance_ids(&sessions);
+            let ids = collect_instance_ids(&sessions, &suppressed_bt);
             if let Err(e) = hidhide.sync_cloaked(true, &ids) {
                 warn!(error = %e, "Initial HidHide cloak sync failed");
             }
@@ -137,6 +146,8 @@ impl Engine {
         let (stop_tx, stop_rx) = bounded::<()>(1);
 
         let sessions_c = Arc::clone(&sessions);
+        let suppressed_bt_c = Arc::clone(&suppressed_bt);
+        let active_usb_macs_c = Arc::clone(&active_usb_macs);
         let profile_c = Arc::clone(&profile);
         let config_c = Arc::clone(&config);
         let hidhide_c = Arc::clone(&hidhide);
@@ -153,6 +164,7 @@ impl Engine {
             .spawn(move || {
                 let hp_rx = hotplug.receiver();
                 let fg_rx = watcher.receiver();
+                let reconcile_tick = tick(Duration::from_secs(1));
                 loop {
                     select! {
                         recv(stop_rx) -> _ => break,
@@ -161,13 +173,21 @@ impl Engine {
                             match ev {
                                 HotPlugEvent::Arrived(path) => {
                                     let key = path.to_ascii_lowercase();
-                                    if !sessions_c.lock().contains_key(&key) {
+                                    let already_attached = sessions_c.lock().contains_key(&key);
+                                    let already_suppressed = suppressed_bt_c
+                                        .lock()
+                                        .get(&key)
+                                        .and_then(|d| d.mac_address)
+                                        .is_some_and(|mac| has_live_usb_mac(&sessions_c, mac));
+                                    if !already_attached && !already_suppressed {
                                         if let Some(info) = inspect_hid_path(&path) {
                                             try_attach_device(
                                                 info,
                                                 &backends,
                                                 &profile_c,
                                                 &sessions_c,
+                                                &suppressed_bt_c,
+                                                &active_usb_macs_c,
                                                 &topo_c,
                                                 &test_rumble_c,
                                                 &bt_audio_test_c,
@@ -180,23 +200,51 @@ impl Engine {
                                 }
                                 HotPlugEvent::Removed(path) => {
                                     let key = path.to_ascii_lowercase();
-                                    if let Some(mut handle) = sessions_c.lock().remove(&key) {
+                                    suppressed_bt_c.lock().remove(&key);
+                                    let removed = sessions_c.lock().remove(&key);
+                                    if let Some(mut handle) = removed {
                                         handle.stop();
                                         topo_c.fetch_add(1, Ordering::Release);
                                     }
                                 }
                             }
-                            {
-                                let mut guard = sessions_c.lock();
-                                let before = guard.len();
-                                guard.retain(|_, h| !h.is_finished());
-                                if guard.len() != before {
-                                    topo_c.fetch_add(1, Ordering::Release);
-                                }
-                            }
+                            reconcile_suppressed_bt(
+                                &backends,
+                                &profile_c,
+                                &sessions_c,
+                                &suppressed_bt_c,
+                                &active_usb_macs_c,
+                                &topo_c,
+                                &test_rumble_c,
+                                &bt_audio_test_c,
+                                &cloak_c,
+                                &bt_idle_c,
+                                &dsx_override_c,
+                            );
                             if cloak_c.load(Ordering::Acquire) {
-                                let ids = collect_instance_ids(&sessions_c);
+                                let ids = collect_instance_ids(&sessions_c, &suppressed_bt_c);
                                 let _ = hidhide_c.sync_cloaked(true, &ids);
+                            }
+                        }
+                        recv(reconcile_tick) -> _ => {
+                            if !suppressed_bt_c.lock().is_empty() {
+                                let changed = reconcile_suppressed_bt(
+                                    &backends,
+                                    &profile_c,
+                                    &sessions_c,
+                                    &suppressed_bt_c,
+                                    &active_usb_macs_c,
+                                    &topo_c,
+                                    &test_rumble_c,
+                                    &bt_audio_test_c,
+                                    &cloak_c,
+                                    &bt_idle_c,
+                                    &dsx_override_c,
+                                );
+                                if changed && cloak_c.load(Ordering::Acquire) {
+                                    let ids = collect_instance_ids(&sessions_c, &suppressed_bt_c);
+                                    let _ = hidhide_c.sync_cloaked(true, &ids);
+                                }
                             }
                         }
                         recv(fg_rx) -> msg => {
@@ -230,6 +278,8 @@ impl Engine {
             config,
             profile,
             sessions,
+            suppressed_bt,
+            active_usb_macs,
             hidhide,
             cloak_enabled,
             bt_idle_disconnect_mins,
@@ -344,7 +394,7 @@ impl Engine {
     }
 
     pub fn set_cloak_enabled(&self, enabled: bool) -> Result<(), String> {
-        let ids = collect_instance_ids(&self.sessions);
+        let ids = collect_instance_ids(&self.sessions, &self.suppressed_bt);
         self.hidhide
             .sync_cloaked(enabled, &ids)
             .map_err(|e| e.to_string())?;
@@ -381,6 +431,9 @@ impl Engine {
         for (_, mut session) in guard.drain() {
             session.stop();
         }
+        drop(guard);
+        self.suppressed_bt.lock().clear();
+        self.active_usb_macs.lock().clear();
         let _ = self.hidhide.sync_cloaked(false, &[]);
         self.topology_version.fetch_add(1, Ordering::Release);
     }
@@ -392,15 +445,148 @@ impl Drop for Engine {
     }
 }
 
+fn spawn_bt_disconnect_quiet(mac: [u8; 6]) {
+    if mac == [0; 6] {
+        return;
+    }
+    let _ = thread::Builder::new()
+        .name("ds-bt-drop".to_owned())
+        .spawn(move || {
+            let _ = crate::hid::disconnect_bluetooth_device_quiet(mac);
+        });
+}
+
+fn resolve_usb_mac(device: &DualSenseDevice) -> [u8; 6] {
+    device
+        .read_feature_pairing_mac()
+        .or_else(|| {
+            thread::sleep(Duration::from_millis(25));
+            device.read_feature_pairing_mac()
+        })
+        .unwrap_or([0; 6])
+}
+
+fn sort_devices_usb_first(devices: &mut [DeviceInfo]) {
+    devices.sort_by_key(|d| match d.transport {
+        Transport::Usb => 0u8,
+        Transport::Bluetooth => 1u8,
+    });
+}
+
+fn has_live_usb_mac(
+    sessions: &Arc<Mutex<HashMap<String, ControllerSessionHandle>>>,
+    mac: [u8; 6],
+) -> bool {
+    if mac == [0; 6] {
+        return false;
+    }
+    sessions
+        .lock()
+        .values()
+        .any(|h| !h.is_finished() && h.transport() == Transport::Usb && h.mac_address() == mac)
+}
+
+fn suppressed_bt_keys_to_restore(
+    suppressed: &HashMap<String, DeviceInfo>,
+    active_usb_macs: &HashSet<[u8; 6]>,
+) -> Vec<String> {
+    suppressed
+        .iter()
+        .filter(|(_, info)| match info.mac_address {
+            Some(mac) if mac != [0; 6] => !active_usb_macs.contains(&mac),
+            _ => true,
+        })
+        .map(|(k, _)| k.clone())
+        .collect()
+}
+
 fn collect_instance_ids(
     sessions: &Arc<Mutex<HashMap<String, ControllerSessionHandle>>>,
+    suppressed_bt: &Arc<Mutex<HashMap<String, DeviceInfo>>>,
 ) -> Vec<String> {
-    sessions
+    let mut ids: Vec<String> = sessions
         .lock()
         .values()
         .map(|h| h.instance_id.clone())
         .filter(|id| !id.is_empty())
-        .collect()
+        .collect();
+    ids.extend(
+        suppressed_bt
+            .lock()
+            .values()
+            .map(|d| d.instance_id.clone())
+            .filter(|id| !id.is_empty()),
+    );
+    ids
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reconcile_suppressed_bt(
+    backends: &EmuBackends,
+    profile: &Arc<ArcSwap<ControllerProfile>>,
+    sessions: &Arc<Mutex<HashMap<String, ControllerSessionHandle>>>,
+    suppressed_bt: &Arc<Mutex<HashMap<String, DeviceInfo>>>,
+    active_usb_macs: &Arc<Mutex<HashMap<u64, [u8; 6]>>>,
+    topology_version: &Arc<AtomicU64>,
+    test_rumble: &Arc<TestRumbleSignal>,
+    bt_audio_test: &Arc<BtAudioTestSignal>,
+    cloak_enabled: &Arc<AtomicBool>,
+    bt_idle_disconnect_mins: &Arc<AtomicU16>,
+    dsx_override: &Arc<ArcSwap<DsxOverrideState>>,
+) -> bool {
+    let mut changed = false;
+    let active_usb_set: HashSet<[u8; 6]> = {
+        let mut guard = sessions.lock();
+        let before = guard.len();
+        guard.retain(|_, h| !h.is_finished());
+        if guard.len() != before {
+            topology_version.fetch_add(1, Ordering::Release);
+            changed = true;
+        }
+        guard
+            .values()
+            .filter(|h| h.transport() == Transport::Usb)
+            .map(ControllerSessionHandle::mac_address)
+            .filter(|&mac| mac != [0; 6])
+            .collect()
+    };
+
+    let to_restore: Vec<(String, DeviceInfo)> = {
+        let mut guard = suppressed_bt.lock();
+        let keys = suppressed_bt_keys_to_restore(&guard, &active_usb_set);
+        let mut out = Vec::with_capacity(keys.len());
+        for k in keys {
+            if let Some(info) = guard.remove(&k) {
+                out.push((k, info));
+            }
+        }
+        out
+    };
+
+    for (bt_key, bt_info) in to_restore {
+        changed = true;
+        if sessions.lock().contains_key(&bt_key) {
+            continue;
+        }
+        if let Some(fresh_info) = inspect_hid_path(&bt_info.device_path) {
+            try_attach_device(
+                fresh_info,
+                backends,
+                profile,
+                sessions,
+                suppressed_bt,
+                active_usb_macs,
+                topology_version,
+                test_rumble,
+                bt_audio_test,
+                cloak_enabled,
+                bt_idle_disconnect_mins,
+                dsx_override,
+            );
+        }
+    }
+
+    changed
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -409,6 +595,8 @@ fn try_attach_device(
     backends: &EmuBackends,
     profile: &Arc<ArcSwap<ControllerProfile>>,
     sessions: &Arc<Mutex<HashMap<String, ControllerSessionHandle>>>,
+    suppressed_bt: &Arc<Mutex<HashMap<String, DeviceInfo>>>,
+    active_usb_macs: &Arc<Mutex<HashMap<u64, [u8; 6]>>>,
     topology_version: &Arc<AtomicU64>,
     test_rumble: &Arc<TestRumbleSignal>,
     bt_audio_test: &Arc<BtAudioTestSignal>,
@@ -417,24 +605,194 @@ fn try_attach_device(
     dsx_override: &Arc<ArcSwap<DsxOverrideState>>,
 ) {
     let key = info.device_path.to_ascii_lowercase();
-    match DualSenseDevice::open(info) {
-        Ok(device) => match ControllerSessionHandle::spawn(
-            device,
-            backends.clone(),
-            Arc::clone(profile),
-            Arc::clone(topology_version),
-            Arc::clone(test_rumble),
-            Arc::clone(bt_audio_test),
-            Arc::clone(cloak_enabled),
-            Arc::clone(bt_idle_disconnect_mins),
-            Arc::clone(dsx_override),
-        ) {
-            Ok(handle) => {
-                sessions.lock().insert(key, handle);
-                topology_version.fetch_add(1, Ordering::Release);
+    if info.transport == Transport::Bluetooth {
+        let candidate_mac = info.mac_address.unwrap_or([0; 6]);
+        if candidate_mac != [0; 6] && has_live_usb_mac(sessions, candidate_mac) {
+            info!(
+                path = %info.device_path,
+                "Suppressing duplicate Bluetooth device because USB is active for the same controller"
+            );
+            suppressed_bt.lock().insert(key, info);
+            spawn_bt_disconnect_quiet(candidate_mac);
+            return;
+        }
+
+        match DualSenseDevice::open(info) {
+            Ok(device) => {
+                let bt_mac = if candidate_mac != [0; 6] {
+                    candidate_mac
+                } else {
+                    device.read_feature_pairing_mac().unwrap_or([0; 6])
+                };
+                if bt_mac != [0; 6] && has_live_usb_mac(sessions, bt_mac) {
+                    let mut parked = device.info().clone();
+                    parked.mac_address = Some(bt_mac);
+                    drop(device);
+                    info!(
+                        path = %parked.device_path,
+                        "Suppressing duplicate Bluetooth device because USB is active for the same controller"
+                    );
+                    suppressed_bt.lock().insert(key, parked);
+                    spawn_bt_disconnect_quiet(bt_mac);
+                    return;
+                }
+                suppressed_bt.lock().remove(&key);
+                match ControllerSessionHandle::spawn(
+                    device,
+                    bt_mac,
+                    backends.clone(),
+                    Arc::clone(profile),
+                    Arc::clone(topology_version),
+                    Arc::clone(test_rumble),
+                    Arc::clone(bt_audio_test),
+                    Arc::clone(cloak_enabled),
+                    Arc::clone(bt_idle_disconnect_mins),
+                    Arc::clone(dsx_override),
+                    Arc::clone(active_usb_macs),
+                ) {
+                    Ok(handle) => {
+                        sessions.lock().insert(key, handle);
+                        topology_version.fetch_add(1, Ordering::Release);
+                    }
+                    Err(e) => warn!(error = %e, "Failed to spawn controller session"),
+                }
             }
-            Err(e) => warn!(error = %e, "Failed to spawn controller session"),
-        },
+            Err(e) => info!(error = %e, "Skipping DualSense device open"),
+        }
+        return;
+    }
+
+    match DualSenseDevice::open(info) {
+        Ok(device) => {
+            let usb_mac = resolve_usb_mac(&device);
+            if usb_mac != [0; 6] {
+                let superseded: Vec<(String, ControllerSessionHandle)> = {
+                    let mut guard = sessions.lock();
+                    let bt_keys: Vec<String> = guard
+                        .iter()
+                        .filter(|(_, h)| {
+                            h.transport() == Transport::Bluetooth && h.mac_address() == usb_mac
+                        })
+                        .map(|(k, _)| k.clone())
+                        .collect();
+                    let mut removed = Vec::with_capacity(bt_keys.len());
+                    for k in bt_keys {
+                        if let Some(h) = guard.remove(&k) {
+                            removed.push((k, h));
+                        }
+                    }
+                    removed
+                };
+                let had_superseded = !superseded.is_empty();
+                for (bt_key, mut bt_handle) in superseded {
+                    let mut bt_info = bt_handle.device_info.clone();
+                    bt_info.mac_address = Some(usb_mac);
+                    bt_handle.stop();
+                    info!(
+                        path = %bt_info.device_path,
+                        "Suppressed Bluetooth session in favor of USB connection for the same controller"
+                    );
+                    suppressed_bt.lock().insert(bt_key, bt_info);
+                }
+                let has_parked_bt = had_superseded
+                    || suppressed_bt
+                        .lock()
+                        .values()
+                        .any(|d| d.mac_address == Some(usb_mac));
+                if has_parked_bt {
+                    spawn_bt_disconnect_quiet(usb_mac);
+                }
+            }
+
+            match ControllerSessionHandle::spawn(
+                device,
+                usb_mac,
+                backends.clone(),
+                Arc::clone(profile),
+                Arc::clone(topology_version),
+                Arc::clone(test_rumble),
+                Arc::clone(bt_audio_test),
+                Arc::clone(cloak_enabled),
+                Arc::clone(bt_idle_disconnect_mins),
+                Arc::clone(dsx_override),
+                Arc::clone(active_usb_macs),
+            ) {
+                Ok(handle) => {
+                    sessions.lock().insert(key, handle);
+                    topology_version.fetch_add(1, Ordering::Release);
+                }
+                Err(e) => warn!(error = %e, "Failed to spawn controller session"),
+            }
+        }
         Err(e) => info!(error = %e, "Skipping DualSense device open"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_device(path: &str, transport: Transport, mac: Option<[u8; 6]>) -> DeviceInfo {
+        DeviceInfo {
+            device_path: path.to_owned(),
+            instance_id: format!("INST\\{path}"),
+            product_id: 0x0CE6,
+            is_edge: false,
+            transport,
+            mac_address: mac,
+            input_report_len: if transport == Transport::Bluetooth { 78 } else { 64 },
+            output_report_len: if transport == Transport::Bluetooth { 78 } else { 48 },
+            feature_report_len: 64,
+        }
+    }
+
+    #[test]
+    fn sort_devices_usb_first_orders_usb_before_bluetooth() {
+        let mut devices = vec![
+            dummy_device("bt-1", Transport::Bluetooth, Some([1, 2, 3, 4, 5, 6])),
+            dummy_device("usb-1", Transport::Usb, None),
+            dummy_device("bt-2", Transport::Bluetooth, Some([6, 5, 4, 3, 2, 1])),
+            dummy_device("usb-2", Transport::Usb, None),
+        ];
+        sort_devices_usb_first(&mut devices);
+        assert_eq!(devices[0].transport, Transport::Usb);
+        assert_eq!(devices[1].transport, Transport::Usb);
+        assert_eq!(devices[2].transport, Transport::Bluetooth);
+        assert_eq!(devices[3].transport, Transport::Bluetooth);
+    }
+
+    #[test]
+    fn suppressed_bt_keys_to_restore_restores_only_unmatched_macs() {
+        let mac_a = [0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x01];
+        let mac_b = [0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x02];
+
+        let mut suppressed = HashMap::new();
+        suppressed.insert(
+            "bt-a".to_owned(),
+            dummy_device("bt-a", Transport::Bluetooth, Some(mac_a)),
+        );
+        suppressed.insert(
+            "bt-b".to_owned(),
+            dummy_device("bt-b", Transport::Bluetooth, Some(mac_b)),
+        );
+        suppressed.insert(
+            "bt-unknown".to_owned(),
+            dummy_device("bt-unknown", Transport::Bluetooth, None),
+        );
+
+        let mut active_usb = HashSet::new();
+        active_usb.insert(mac_a);
+
+        let mut to_restore = suppressed_bt_keys_to_restore(&suppressed, &active_usb);
+        to_restore.sort();
+        assert_eq!(to_restore, vec!["bt-b".to_owned(), "bt-unknown".to_owned()]);
+
+        active_usb.clear();
+        let mut all_restore = suppressed_bt_keys_to_restore(&suppressed, &active_usb);
+        all_restore.sort();
+        assert_eq!(
+            all_restore,
+            vec!["bt-a".to_owned(), "bt-b".to_owned(), "bt-unknown".to_owned()]
+        );
     }
 }

@@ -5,7 +5,10 @@ pub mod hotplug;
 
 use thiserror::Error;
 
-pub use bt_power::disconnect_bluetooth_device;
+pub use bt_power::{
+    bth_addr_to_mac, disconnect_bluetooth_device, disconnect_bluetooth_device_quiet,
+    mac_to_bth_addr,
+};
 pub use device::{CancelHandle, DualSenseDevice, DualSenseWriteHandle, ReadOutcome};
 pub use enumerate::{DeviceInfo, enumerate_dualsense_devices, inspect_hid_path};
 pub use hotplug::{HotPlugEvent, HotPlugMonitor};

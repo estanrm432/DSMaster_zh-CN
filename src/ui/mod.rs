@@ -265,6 +265,7 @@ const CONNECT_NOTIFY_BATTERY_WAIT: Duration = Duration::from_secs(3);
 struct KnownSessionInfo {
     is_edge: bool,
     transport: Transport,
+    mac_address: [u8; 6],
     first_seen: Instant,
     connect_notified: bool,
 }
@@ -614,6 +615,7 @@ impl DsMasterView {
                     KnownSessionInfo {
                         is_edge: snap.is_edge,
                         transport: snap.transport,
+                        mac_address: snap.mac_address,
                         first_seen: now,
                         connect_notified: true,
                     },
@@ -685,9 +687,13 @@ impl DsMasterView {
             let info = self.known_sessions.entry(sid).or_insert(KnownSessionInfo {
                 is_edge: snap.is_edge,
                 transport: snap.transport,
+                mac_address: snap.mac_address,
                 first_seen: now,
                 connect_notified: !notify_conn,
             });
+            if snap.mac_address != [0; 6] {
+                info.mac_address = snap.mac_address;
+            }
             if !info.connect_notified {
                 if !notify_conn {
                     info.connect_notified = true;
@@ -741,7 +747,9 @@ impl DsMasterView {
         for (sid, info) in removed {
             self.known_sessions.remove(&sid);
             self.low_battery_notified.remove(&sid);
-            if notify_conn && info.connect_notified {
+            let handed_off = info.mac_address != [0; 6]
+                && current.values().any(|s| s.mac_address == info.mac_address);
+            if notify_conn && info.connect_notified && !handed_off {
                 if use_custom_popup {
                     pending_popups.push(ToastPayload {
                         is_edge: info.is_edge,

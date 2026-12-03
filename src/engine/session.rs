@@ -1,9 +1,11 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
+use parking_lot::Mutex;
 use tracing::{debug, info, warn};
 use windows::Win32::System::Threading::{
     GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
@@ -23,7 +25,9 @@ use crate::emu::dualsense::VirtualDualSenseConfig;
 use crate::emu::vigem::ds4::DualShock4Target;
 use crate::emu::vigem::x360::Xbox360Target;
 use crate::emu::{EmuBackends, EmulationMode, VirtualController};
-use crate::hid::{CancelHandle, DeviceInfo, DualSenseDevice, ReadOutcome};
+use crate::hid::{
+    CancelHandle, DeviceInfo, DualSenseDevice, ReadOutcome, bth_addr_to_mac, mac_to_bth_addr,
+};
 use crate::protocol::{
     AdaptiveTriggerEffect, BatteryStatus, BtAudioRoute, BtMicRoute,
     DS_FEATURE_REPORT_CALIBRATION_SIZE, DS_GYRO_RES_PER_DEG_S, DualSenseButtons, ImuCalibration,
@@ -65,16 +69,30 @@ const BT_SILENCE_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub struct ControllerSessionHandle {
     pub instance_id: String,
+    pub device_info: DeviceInfo,
     pub telemetry: Arc<SeqLock<TelemetrySnapshot>>,
+    mac_packed: Arc<AtomicU64>,
     stop_flag: Arc<AtomicBool>,
     cancel_handle: CancelHandle,
     join_handle: Option<JoinHandle<()>>,
+}
+
+struct UsbMacRegistration {
+    session_id: u64,
+    active_usb_macs: Arc<Mutex<HashMap<u64, [u8; 6]>>>,
+}
+
+impl Drop for UsbMacRegistration {
+    fn drop(&mut self) {
+        self.active_usb_macs.lock().remove(&self.session_id);
+    }
 }
 
 impl ControllerSessionHandle {
     #[allow(clippy::too_many_arguments)]
     pub fn spawn(
         device: DualSenseDevice,
+        initial_mac: [u8; 6],
         backends: EmuBackends,
         profile: Arc<ArcSwap<ControllerProfile>>,
         topology_version: Arc<AtomicU64>,
@@ -83,22 +101,30 @@ impl ControllerSessionHandle {
         cloak_enabled: Arc<AtomicBool>,
         bt_idle_disconnect_mins: Arc<AtomicU16>,
         dsx_override: Arc<ArcSwap<DsxOverrideState>>,
+        active_usb_macs: Arc<Mutex<HashMap<u64, [u8; 6]>>>,
     ) -> std::io::Result<Self> {
         let session_id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
         let info = device.info().clone();
         let cancel_handle = device.cancel_handle();
         let stop_flag = Arc::new(AtomicBool::new(false));
+        let mac_packed = Arc::new(AtomicU64::new(mac_to_bth_addr(initial_mac)));
+        if info.transport == Transport::Usb && initial_mac != [0; 6] {
+            active_usb_macs.lock().insert(session_id, initial_mac);
+        }
         let telemetry = Arc::new(SeqLock::new(TelemetrySnapshot {
             session_id,
             active: info.transport != Transport::Bluetooth,
             is_edge: info.is_edge,
             transport: info.transport,
             emulation: profile.load().emulation,
+            mac_address: initial_mac,
             ..Default::default()
         }));
 
         let stop_c = Arc::clone(&stop_flag);
         let tel_c = Arc::clone(&telemetry);
+        let mac_c = Arc::clone(&mac_packed);
+        let usb_macs_c = Arc::clone(&active_usb_macs);
 
         let join_handle = thread::Builder::new()
             .name(format!("ds-io-{}", info.product_id))
@@ -106,6 +132,8 @@ impl ControllerSessionHandle {
                 session_loop(
                     session_id,
                     device,
+                    initial_mac,
+                    mac_c,
                     backends,
                     profile,
                     tel_c,
@@ -116,16 +144,34 @@ impl ControllerSessionHandle {
                     cloak_enabled,
                     bt_idle_disconnect_mins,
                     dsx_override,
+                    usb_macs_c,
                 )
+            })
+            .inspect_err(|_| {
+                if info.transport == Transport::Usb {
+                    active_usb_macs.lock().remove(&session_id);
+                }
             })?;
 
         Ok(Self {
-            instance_id: info.instance_id,
+            instance_id: info.instance_id.clone(),
+            device_info: info,
             telemetry,
+            mac_packed,
             stop_flag,
             cancel_handle,
             join_handle: Some(join_handle),
         })
+    }
+
+    #[inline]
+    pub fn mac_address(&self) -> [u8; 6] {
+        bth_addr_to_mac(self.mac_packed.load(Ordering::Acquire))
+    }
+
+    #[inline]
+    pub fn transport(&self) -> Transport {
+        self.device_info.transport
     }
 
     pub fn is_finished(&self) -> bool {
@@ -153,6 +199,8 @@ impl Drop for ControllerSessionHandle {
 fn session_loop(
     session_id: u64,
     mut device: DualSenseDevice,
+    initial_mac: [u8; 6],
+    mac_packed: Arc<AtomicU64>,
     backends: EmuBackends,
     profile_swap: Arc<ArcSwap<ControllerProfile>>,
     telemetry: Arc<SeqLock<TelemetrySnapshot>>,
@@ -163,13 +211,22 @@ fn session_loop(
     cloak_enabled: Arc<AtomicBool>,
     bt_idle_disconnect_mins: Arc<AtomicU16>,
     dsx_override: Arc<ArcSwap<DsxOverrideState>>,
+    active_usb_macs: Arc<Mutex<HashMap<u64, [u8; 6]>>>,
 ) {
     unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     }
     let info = device.info().clone();
+    let _usb_mac_guard = if info.transport == Transport::Usb {
+        Some(UsbMacRegistration {
+            session_id,
+            active_usb_macs: Arc::clone(&active_usb_macs),
+        })
+    } else {
+        None
+    };
 
-    let calibration = match device.read_feature_calibration() {
+    let mut calibration = match device.read_feature_calibration() {
         Ok(Some(cal)) => {
             debug!(path = %info.device_path, "Loaded DualSense calibration");
             cal
@@ -183,7 +240,16 @@ fn session_loop(
             ImuCalibration::default()
         }
     };
-    let mac_address = device.read_feature_pairing_mac().unwrap_or([0; 6]);
+    let mut mac_address = device
+        .read_feature_pairing_mac()
+        .or_else(|| (initial_mac != [0; 6]).then_some(initial_mac))
+        .unwrap_or([0; 6]);
+    if mac_address != [0; 6] {
+        mac_packed.store(mac_to_bth_addr(mac_address), Ordering::Release);
+        if info.transport == Transport::Usb {
+            active_usb_macs.lock().insert(session_id, mac_address);
+        }
+    }
     let fw_info = device.read_feature_firmware_info();
     let firmware_version = fw_info.map(|f| f.main_fw_version).unwrap_or(0);
     let hardware_version = fw_info.map(|f| f.hw_info).unwrap_or(0);
@@ -378,9 +444,36 @@ fn session_loop(
                 };
 
                 if !bt_link_active {
+                    if let Some(fresh_mac) = device.read_feature_pairing_mac() {
+                        mac_address = fresh_mac;
+                        mac_packed.store(mac_to_bth_addr(mac_address), Ordering::Release);
+                    }
+                    if mac_address != [0; 6]
+                        && active_usb_macs.lock().values().any(|&m| m == mac_address)
+                    {
+                        let now = Instant::now();
+                        if last_bt_disconnect_attempt.is_none_or(|t| {
+                            now.saturating_duration_since(t) >= Duration::from_secs(5)
+                        }) {
+                            last_bt_disconnect_attempt = Some(now);
+                            info!(
+                                path = %info.device_path,
+                                "Suppressing Bluetooth controller activation while USB is active for the same controller"
+                            );
+                            let drop_mac = mac_address;
+                            let _ = thread::Builder::new()
+                                .name("ds-bt-drop".to_owned())
+                                .spawn(move || {
+                                    let _ = crate::hid::disconnect_bluetooth_device_quiet(drop_mac);
+                                });
+                        }
+                        continue;
+                    }
                     bt_link_active = true;
                     if device.raw_calibration_05().is_none() {
-                        let _ = device.read_feature_calibration();
+                        if let Ok(Some(cal)) = device.read_feature_calibration() {
+                            calibration = cal;
+                        }
                     }
                     let prof = *profile_swap.load_full();
                     last_requested_mode = prof.emulation;
@@ -396,6 +489,7 @@ fn session_loop(
                     let mut snap = telemetry.read();
                     snap.active = true;
                     snap.emulation = active_mode;
+                    snap.mac_address = mac_address;
                     telemetry.write(snap);
                     topology_version.fetch_add(1, Ordering::Release);
                     info!(path = %info.device_path, "Bluetooth controller link active");
