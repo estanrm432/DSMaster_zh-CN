@@ -78,6 +78,10 @@ fn default_popup_scale() -> u16 {
     100
 }
 
+fn default_popup_volume() -> u8 {
+    50
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -101,6 +105,8 @@ pub struct AppConfig {
     pub custom_popup_notifications: bool,
     #[serde(default = "default_true")]
     pub popup_sound_enabled: bool,
+    #[serde(default = "default_popup_volume")]
+    pub popup_volume_percent: u8,
     #[serde(default = "default_popup_scale")]
     pub popup_scale_percent: u16,
     #[serde(default)]
@@ -133,6 +139,7 @@ impl Default for AppConfig {
             notify_low_battery: true,
             custom_popup_notifications: true,
             popup_sound_enabled: true,
+            popup_volume_percent: 50,
             popup_scale_percent: 100,
             controller_appearance: ControllerAppearance::AutoWhite,
             bt_idle_disconnect_mins: 0,

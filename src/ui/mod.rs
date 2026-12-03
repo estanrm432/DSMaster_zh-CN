@@ -187,6 +187,7 @@ enum ActiveSlider {
     BtSpeakerVolume,
     BtHapticsGain,
     BtMicGain,
+    PopupVolume,
 }
 
 impl ActiveSlider {
@@ -219,6 +220,7 @@ impl ActiveSlider {
             Self::BtSpeakerVolume => 23,
             Self::BtHapticsGain => 24,
             Self::BtMicGain => 25,
+            Self::PopupVolume => 26,
         }
     }
 }
@@ -648,6 +650,7 @@ impl DsMasterView {
                 .unwrap_or(BatteryStatus::Discharging),
             led_rgb: self.active_toast_led_rgb(snap.as_ref()),
             play_sound,
+            sound_volume_percent: self.config.popup_volume_percent.min(100),
             scale_percent: self.config.popup_scale_percent.clamp(50, 200),
         }
     }
@@ -671,6 +674,7 @@ impl DsMasterView {
         let use_custom_popup = self.config.custom_popup_notifications;
         let appearance = self.config.controller_appearance;
         let play_sound = self.config.popup_sound_enabled;
+        let sound_volume_percent = self.config.popup_volume_percent.min(100);
         let scale_percent = self.config.popup_scale_percent.clamp(50, 200);
 
         let mut pending_popups: Vec<ToastPayload> = Vec::new();
@@ -707,6 +711,7 @@ impl DsMasterView {
                             battery_status: snap.battery_status,
                             led_rgb: self.active_toast_led_rgb(Some(snap)),
                             play_sound,
+                            sound_volume_percent,
                             scale_percent,
                         });
                     } else if let Some(tray) = &self.tray {
@@ -747,6 +752,7 @@ impl DsMasterView {
                         battery_status: BatteryStatus::Unknown,
                         led_rgb: self.active_toast_led_rgb(None),
                         play_sound,
+                        sound_volume_percent,
                         scale_percent,
                     });
                 } else if let Some(tray) = &self.tray {
@@ -1461,6 +1467,10 @@ impl DsMasterView {
                 let val = ((t * 20.0).round() / 10.0).clamp(0.0, 2.0);
                 self.config.active_settings_mut().bt_mic_gain = val;
             }
+            ActiveSlider::PopupVolume => {
+                let pct = (t * 100.0).round().clamp(0.0, 100.0) as u8;
+                self.config.popup_volume_percent = pct;
+            }
             ActiveSlider::LightbarBrightness => {
                 let val = ((t * 100.0).round() / 100.0).clamp(0.0, 1.0);
                 let s = self.config.active_settings_mut();
@@ -1556,10 +1566,16 @@ impl DsMasterView {
     }
 
     fn finish_slider_drag(&mut self, cx: &mut Context<Self>) {
-        let had_slider = self.active_slider.take().is_some();
+        let finished_slider = self.active_slider.take().map(|(s, _, _)| s);
         let had_sv = self.active_sv_pad.take().is_some();
-        if had_slider || had_sv {
+        if finished_slider.is_some() || had_sv {
             self.commit_config(cx);
+            if finished_slider == Some(ActiveSlider::PopupVolume)
+                && self.config.popup_sound_enabled
+                && self.config.popup_volume_percent > 0
+            {
+                toast::play_notify_sound(self.config.popup_volume_percent);
+            }
         }
     }
 
@@ -7635,6 +7651,7 @@ impl DsMasterView {
         let notif_low_on = self.config.notify_low_battery;
         let custom_popup_on = self.config.custom_popup_notifications;
         let popup_sound_on = self.config.popup_sound_enabled;
+        let cur_popup_volume = self.config.popup_volume_percent.min(100);
         let cur_appearance = self.config.controller_appearance;
         let cur_popup_scale = self.config.popup_scale_percent.clamp(50, 200);
 
@@ -7743,6 +7760,20 @@ impl DsMasterView {
                                 this.commit_config(cx);
                             })),
                     ))
+                    .child(
+                        div()
+                            .pt_1()
+                            .child(self.render_slider_row_range(
+                                "Custom popup volume",
+                                format!("{cur_popup_volume}%"),
+                                cur_popup_volume as f32 / 100.0,
+                                "0%",
+                                "100%",
+                                ACCENT,
+                                ActiveSlider::PopupVolume,
+                                cx,
+                            )),
+                    )
                     .child(
                         div()
                             .pt_2()

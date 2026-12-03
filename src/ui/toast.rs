@@ -3,6 +3,8 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use parking_lot::Mutex;
+
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
@@ -49,17 +51,104 @@ const SND_NODEFAULT: u32 = 0x0002;
 const SND_MEMORY: u32 = 0x0004;
 
 static ACTIVE_TOAST_HWND: AtomicIsize = AtomicIsize::new(0);
+/// Holds the most recently scaled WAV buffer alive while `PlaySoundW(SND_MEMORY | SND_ASYNC)`
+/// reads from it asynchronously. Always stop playback before mutating this buffer.
+static SCALED_WAV_BUF: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
 #[link(name = "winmm")]
 unsafe extern "system" {
     fn PlaySoundW(psz_sound: *const u8, hmod: isize, fdw_sound: u32) -> i32;
 }
 
-/// Plays the embedded notification chime asynchronously from static memory.
-pub fn play_notify_sound() {
+/// Converts a 0..=100 UI volume percentage to a linear PCM amplitude gain using a
+/// perceptual cubic taper (`(vol / 100)^3`), so 50% sounds roughly half/quarter as loud
+/// (-18 dB) rather than barely quieter (-6 dB).
+#[inline]
+pub fn volume_percent_to_gain(volume_percent: u8) -> f32 {
+    let t = (volume_percent.min(100) as f32) / 100.0;
+    t * t * t
+}
+
+/// Scales the 16-bit PCM sample data in a standard RIFF/WAVE buffer by `volume_percent` (0..=100).
+pub fn scale_wav_pcm16(wav: &[u8], volume_percent: u8) -> Vec<u8> {
+    let mut out = wav.to_vec();
+    let vol = volume_percent.min(100);
+    if vol == 100 || out.len() < 12 || &out[0..4] != b"RIFF" || &out[8..12] != b"WAVE" {
+        return out;
+    }
+
+    let gain = volume_percent_to_gain(vol);
+    let mut is_pcm16 = false;
+    let mut offset = 12usize;
+
+    while offset + 8 <= out.len() {
+        let chunk_id = [
+            out[offset],
+            out[offset + 1],
+            out[offset + 2],
+            out[offset + 3],
+        ];
+        let chunk_size = u32::from_le_bytes([
+            out[offset + 4],
+            out[offset + 5],
+            out[offset + 6],
+            out[offset + 7],
+        ]) as usize;
+        let data_start = offset + 8;
+        let data_end = data_start.saturating_add(chunk_size).min(out.len());
+
+        if &chunk_id == b"fmt " && data_end - data_start >= 16 {
+            let audio_format = u16::from_le_bytes([out[data_start], out[data_start + 1]]);
+            let bits_per_sample = u16::from_le_bytes([out[data_start + 14], out[data_start + 15]]);
+            is_pcm16 = audio_format == 1 && bits_per_sample == 16;
+        } else if &chunk_id == b"data" && is_pcm16 {
+            for sample_bytes in out[data_start..data_end].chunks_exact_mut(2) {
+                let sample = i16::from_le_bytes([sample_bytes[0], sample_bytes[1]]);
+                let scaled = ((sample as f32) * gain)
+                    .round()
+                    .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+                sample_bytes.copy_from_slice(&scaled.to_le_bytes());
+            }
+            break;
+        }
+
+        let padded = chunk_size.saturating_add(chunk_size & 1);
+        offset = match data_start.checked_add(padded) {
+            Some(next) if next > offset => next,
+            _ => break,
+        };
+    }
+
+    out
+}
+
+/// Plays the embedded notification chime asynchronously at `volume_percent` (0..=100).
+pub fn play_notify_sound(volume_percent: u8) {
+    let vol = volume_percent.min(100);
+    if vol == 0 {
+        return;
+    }
+
+    let mut buf = SCALED_WAV_BUF.lock();
+    if vol == 100 {
+        unsafe {
+            let _ = PlaySoundW(
+                NOTIFY_WAV_BYTES.as_ptr(),
+                0,
+                SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+            );
+        }
+        return;
+    }
+
+    unsafe {
+        // Stop any in-flight async playback before replacing the shared memory buffer.
+        let _ = PlaySoundW(std::ptr::null(), 0, 0);
+    }
+    *buf = scale_wav_pcm16(NOTIFY_WAV_BYTES, vol);
     unsafe {
         let _ = PlaySoundW(
-            NOTIFY_WAV_BYTES.as_ptr(),
+            buf.as_ptr(),
             0,
             SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
         );
@@ -78,6 +167,8 @@ pub struct ToastPayload {
     /// Lightbar LED RGB color to tint the SVG LEDs when connected.
     pub led_rgb: [u8; 3],
     pub play_sound: bool,
+    /// Notification chime volume percentage (0..=100, default 100).
+    pub sound_volume_percent: u8,
     /// Visual scale percentage (50..=200, default 100).
     pub scale_percent: u16,
 }
@@ -540,8 +631,8 @@ fn run_layered_toast(payload: ToastPayload) {
 /// Shows a per-pixel-transparent PS5-style notification banner in the top-right corner
 /// with a slide-left fade-in and slide-right fade-out animation, plus optional sound effect.
 pub fn show_toast_popup(payload: ToastPayload) {
-    if payload.play_sound {
-        play_notify_sound();
+    if payload.play_sound && payload.sound_volume_percent > 0 {
+        play_notify_sound(payload.sound_volume_percent);
     }
     let _ = thread::Builder::new()
         .name("ds-toast".to_owned())
@@ -576,6 +667,7 @@ mod tests {
                     },
                     led_rgb: [31, 92, 255],
                     play_sound: false,
+                    sound_volume_percent: 100,
                     scale_percent: 100,
                 };
                 let pm = render_toast_pixmap(&payload, 1.0).expect("toast pixmap should render");
@@ -601,5 +693,39 @@ mod tests {
         let (a_end, x_end) = animation_frame(TOTAL_MS, 56.0);
         assert_eq!(a_end, 0);
         assert_eq!(x_end, 56);
+    }
+
+    #[test]
+    fn scale_wav_pcm16_scales_notify_samples() {
+        let full = scale_wav_pcm16(NOTIFY_WAV_BYTES, 100);
+        assert_eq!(full, NOTIFY_WAV_BYTES);
+
+        let half = scale_wav_pcm16(NOTIFY_WAV_BYTES, 50);
+        assert_eq!(half.len(), NOTIFY_WAV_BYTES.len());
+        // Header and LIST chunk before `data` (offset 78) must be untouched.
+        assert_eq!(&half[..78], &NOTIFY_WAV_BYTES[..78]);
+
+        let max_orig = NOTIFY_WAV_BYTES[78..]
+            .chunks_exact(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs())
+            .max()
+            .unwrap_or(0);
+        let max_half = half[78..]
+            .chunks_exact(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs())
+            .max()
+            .unwrap_or(0);
+        assert!(max_orig > 1000, "notify.wav should contain non-silent audio");
+        let expected_half = ((max_orig as f32) * volume_percent_to_gain(50)).round() as i32;
+        assert!(
+            (max_half as i32 - expected_half).abs() <= 2,
+            "50% peak {max_half} should match perceptual gain peak {expected_half}"
+        );
+
+        let muted = scale_wav_pcm16(NOTIFY_WAV_BYTES, 0);
+        assert!(
+            muted[78..].iter().all(|&b| b == 0),
+            "0% volume should zero out all PCM samples"
+        );
     }
 }
