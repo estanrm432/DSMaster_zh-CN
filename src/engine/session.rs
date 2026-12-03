@@ -5,11 +5,9 @@ use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
 use tracing::{debug, info, warn};
-use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Threading::{
-    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW,
+    GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
 };
-use windows::core::w;
 
 use super::bt_audio::{BtAudioTestSignal, BtAudioWorkerHandle};
 use super::dsx_udp::DsxOverrideState;
@@ -33,23 +31,6 @@ use crate::protocol::{
     constants::{DS_ACC_RES_PER_G, DS_BT_MIC_VOLUME_MAX, DS_INPUT_REPORT_BT},
     encode_output_report, extract_bt_mic_opus, parse_input_report,
 };
-
-struct MmcssGuard(HANDLE);
-impl MmcssGuard {
-    fn enter_games() -> Option<Self> {
-        let mut task_index = 0u32;
-        unsafe { AvSetMmThreadCharacteristicsW(w!("Games"), &mut task_index) }
-            .ok()
-            .map(Self)
-    }
-}
-impl Drop for MmcssGuard {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = AvRevertMmThreadCharacteristics(self.0);
-        }
-    }
-}
 
 #[derive(Default)]
 pub struct TestRumbleSignal {
@@ -183,7 +164,9 @@ fn session_loop(
     bt_idle_disconnect_mins: Arc<AtomicU16>,
     dsx_override: Arc<ArcSwap<DsxOverrideState>>,
 ) {
-    let _mmcss = MmcssGuard::enter_games();
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    }
     let info = device.info().clone();
 
     let calibration = match device.read_feature_calibration() {
@@ -318,6 +301,7 @@ fn session_loop(
         }
         flush_output(
             &mut device,
+            bt_audio_worker.as_ref(),
             &OutputState {
                 reset_lightbar: initial_prof.override_lightbar,
                 update_player_leds: initial_prof.override_lightbar,
@@ -967,6 +951,7 @@ fn session_loop(
 
                         flush_output(
                             &mut device,
+                            bt_audio_worker.as_ref(),
                             &OutputState {
                                 update_rumble: dirty_rumble
                                     && (active_test_rumble.is_some() || !suppress_rumble_for_haptics),
@@ -1121,6 +1106,7 @@ fn session_loop(
                     rumble_small = desired_timeout_small;
                     flush_output(
                         &mut device,
+                        bt_audio_worker.as_ref(),
                         &OutputState {
                             update_rumble: true,
                             motor_left: rumble_large,
@@ -1178,6 +1164,7 @@ fn session_loop(
                         last_bt_audio_hw = Some(bt_hw_key);
                         flush_output(
                             &mut device,
+                            bt_audio_worker.as_ref(),
                             &OutputState {
                                 update_headphone_volume: true,
                                 headphone_volume: bt_hp_vol_byte,
@@ -1316,6 +1303,7 @@ fn session_loop(
     if stop_rumble || triggers_touched {
         flush_output(
             &mut device,
+            None,
             &OutputState {
                 update_rumble: stop_rumble,
                 motor_left: 0,
@@ -1488,7 +1476,18 @@ fn reconcile_target(
 }
 
 #[inline]
-fn flush_output(device: &mut DualSenseDevice, state: &OutputState, bt_seq: &mut u8) {
+fn flush_output(
+    device: &mut DualSenseDevice,
+    bt_audio_worker: Option<&BtAudioWorkerHandle>,
+    state: &OutputState,
+    bt_seq: &mut u8,
+) {
+    if device.info().transport == Transport::Bluetooth {
+        if let Some(worker) = bt_audio_worker {
+            worker.enqueue_control(*state);
+            return;
+        }
+    }
     let transport = device.info().transport;
     let seq = *bt_seq;
     if encode_output_report(state, transport, seq, device.write_buf_mut()).is_ok() {

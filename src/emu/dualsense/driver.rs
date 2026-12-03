@@ -75,6 +75,30 @@ pub fn is_usbip_win2_installed() -> bool {
     is_usbip_win2_service_registered() && find_usbip_exe().is_some()
 }
 
+fn build_attach_args(port: u16, bus_id: &str, low_latency: bool) -> Vec<String> {
+    let mut args = Vec::with_capacity(9);
+    if port != DEFAULT_USBIP_PORT {
+        args.push("--tcp-port".to_string());
+        args.push(port.to_string());
+    }
+    args.push("attach".to_string());
+    args.push("-r".to_string());
+    args.push("127.0.0.1".to_string());
+    args.push("-b".to_string());
+    args.push(bus_id.to_string());
+    if low_latency {
+        args.push("--receive-mode".to_string());
+        args.push("low-latency".to_string());
+    }
+    args
+}
+
+fn is_unsupported_receive_mode_error(combined_output: &str) -> bool {
+    combined_output
+        .to_ascii_lowercase()
+        .contains("receive-mode")
+}
+
 /// Attaches a locally exported USB/IP device (`127.0.0.1:<port>`, `bus_id`) via `usbip.exe`
 /// and returns the assigned `usbip-win2` VHCI port number.
 pub fn attach_local(port: u16, bus_id: &str) -> Result<u32, String> {
@@ -82,31 +106,36 @@ pub fn attach_local(port: u16, bus_id: &str) -> Result<u32, String> {
         "usbip.exe not found; install vadimgrn/usbip-win2 to enable Virtual DualSense".to_string()
     })?;
 
-    let mut cmd = Command::new(&exe);
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    if port != DEFAULT_USBIP_PORT {
-        cmd.arg("--tcp-port").arg(port.to_string());
+    let run_attach = |low_latency: bool| -> Result<(std::process::Output, String), String> {
+        let args = build_attach_args(port, bus_id, low_latency);
+        let mut cmd = Command::new(&exe);
+        cmd.creation_flags(CREATE_NO_WINDOW).args(&args);
+
+        debug!(
+            exe = %exe.display(),
+            tcp_port = port,
+            bus_id,
+            low_latency,
+            "invoking usbip.exe attach"
+        );
+
+        let output = cmd
+            .output()
+            .map_err(|e| format!("failed to execute {}: {e}", exe.display()))?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let combined = format!("{stdout}\n{stderr}");
+        Ok((output, combined))
+    };
+
+    let (mut output, mut combined) = run_attach(true)?;
+    if !output.status.success() && is_unsupported_receive_mode_error(&combined) {
+        debug!(
+            bus_id,
+            "usbip.exe does not support --receive-mode; retrying with default mode"
+        );
+        (output, combined) = run_attach(false)?;
     }
-    cmd.arg("attach")
-        .arg("-r")
-        .arg("127.0.0.1")
-        .arg("-b")
-        .arg(bus_id);
-
-    debug!(
-        exe = %exe.display(),
-        tcp_port = port,
-        bus_id,
-        "invoking usbip.exe attach"
-    );
-
-    let output = cmd
-        .output()
-        .map_err(|e| format!("failed to execute {}: {e}", exe.display()))?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let combined = format!("{stdout}\n{stderr}");
 
     if !output.status.success() {
         return Err(format!(
@@ -330,5 +359,44 @@ Port 05: <Port in Use> at Full Speed(12Mbps)
             parse_port_list_for_bus("Imported USB devices\n====", "1-1"),
             None
         );
+    }
+
+    #[test]
+    fn build_attach_args_includes_low_latency_and_optional_tcp_port() {
+        assert_eq!(
+            build_attach_args(DEFAULT_USBIP_PORT, "1-1", true),
+            vec!["attach", "-r", "127.0.0.1", "-b", "1-1", "--receive-mode", "low-latency"]
+        );
+        assert_eq!(
+            build_attach_args(4321, "1-2", true),
+            vec![
+                "--tcp-port",
+                "4321",
+                "attach",
+                "-r",
+                "127.0.0.1",
+                "-b",
+                "1-2",
+                "--receive-mode",
+                "low-latency"
+            ]
+        );
+        assert_eq!(
+            build_attach_args(DEFAULT_USBIP_PORT, "1-1", false),
+            vec!["attach", "-r", "127.0.0.1", "-b", "1-1"]
+        );
+    }
+
+    #[test]
+    fn detects_unsupported_receive_mode_cli_error() {
+        assert!(is_unsupported_receive_mode_error(
+            "The following argument was not expected: --receive-mode\nRun with --help"
+        ));
+        assert!(is_unsupported_receive_mode_error(
+            "usbip: error: unknown option --RECEIVE-MODE"
+        ));
+        assert!(!is_unsupported_receive_mode_error(
+            "usbip: error: failed to connect to 127.0.0.1:3240"
+        ));
     }
 }

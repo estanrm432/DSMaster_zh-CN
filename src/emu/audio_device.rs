@@ -5,7 +5,7 @@
 //! stereo) and `Microphone` (48 kHz 16-bit mono) endpoints backed by `SharedAudioBridge`.
 
 use std::collections::VecDeque;
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,11 +17,11 @@ use parking_lot::Mutex;
 use tracing::{debug, trace, warn};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Threading::{
-    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW,
-    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW, CreateWaitableTimerExW, SetEvent,
-    SetWaitableTimerEx, TIMER_ALL_ACCESS, WaitForMultipleObjects, WaitForSingleObject,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW, CreateWaitableTimerExW, GetCurrentThread,
+    SetEvent, SetThreadPriority, SetWaitableTimerEx, THREAD_PRIORITY_HIGHEST, TIMER_ALL_ACCESS,
+    WaitForMultipleObjects, WaitForSingleObject,
 };
-use windows::core::w;
+use windows::Win32::System::WindowsProgramming::QueryInterruptTime;
 
 
 use super::dualsense::driver::{attach_local, detach_port, is_usbip_win2_installed};
@@ -50,15 +50,41 @@ const MAX_OUT_TRANSFER_BYTES: usize = 65_536;
 const MAX_ISO_PACKETS: usize = 128;
 const ISO_MIN_COMPLETION_LEAD: Duration = Duration::from_millis(2);
 
-fn schedule_iso_due(clock: &mut Instant, now: Instant, packet_count: usize) -> Instant {
+#[inline]
+fn current_usb_frame_ms() -> u32 {
+    // Matches usbip2_filter.sys v0.9.8.1 QueryBusTime: KeQueryInterruptTime() / 10_000 (1 ms frames).
+    (unsafe { QueryInterruptTime() } / 10_000) as u32
+}
+
+fn schedule_iso_urb(
+    clock: &mut Instant,
+    frame_cursor: &mut Option<u32>,
+    now: Instant,
+    now_frame: u32,
+    incoming_start_frame: u32,
+    packet_count: usize,
+) -> (Instant, u32) {
     let dur = Duration::from_millis(packet_count as u64);
     let min_due = now + ISO_MIN_COMPLETION_LEAD.min(dur);
-    if *clock + dur < min_due {
+    let next = *clock + dur;
+    let reset = next <= now;
+    if reset {
         *clock = now + dur;
+    } else if next < min_due {
+        *clock = min_due;
     } else {
-        *clock += dur;
+        *clock = next;
     }
-    *clock
+
+    let start_frame = if incoming_start_frame != 0 {
+        incoming_start_frame
+    } else if reset || frame_cursor.is_none() {
+        now_frame
+    } else {
+        frame_cursor.unwrap()
+    };
+    *frame_cursor = Some(start_frame.wrapping_add(packet_count as u32));
+    (*clock, start_frame)
 }
 
 const EP_ISO_OUT: u32 = 1;
@@ -182,9 +208,9 @@ impl VirtualAudioMode {
 }
 
 const RING_CAP_FRAMES: usize = 9600;
-const RING_LAG_LIMIT: usize = 4800;
+const RING_LAG_LIMIT: usize = 5760;
 const SPEAKER_TRIM_TARGET: usize = 1920;
-const SPEAKER_PREBUFFER_FRAMES: usize = 960;
+const SPEAKER_PREBUFFER_FRAMES: usize = 1440;
 const MIC_TRIM_TARGET: usize = 960;
 
 /// Thread-safe audio bridge shared between the virtual USB/IP audio device and the Bluetooth worker.
@@ -246,6 +272,7 @@ impl SharedAudioBridge {
         self.haptics_primed.store(false, Ordering::Release);
     }
 
+    #[allow(dead_code)]
     pub fn push_speaker_i16_stereo(&self, bytes: &[u8], gain: f32, muted: bool) {
         let mut ring = self.speaker_ring.lock();
         let scale = if muted { 0.0 } else { gain } / 32768.0;
@@ -306,6 +333,99 @@ impl SharedAudioBridge {
         if hap_ring.len() > RING_LAG_LIMIT {
             let drop_n = hap_ring.len() - SPEAKER_TRIM_TARGET;
             hap_ring.drain(..drop_n);
+        }
+    }
+
+    /// Batched stereo push across all ISO packet slices in a single URB (1 mutex lock per URB).
+    pub fn push_speaker_i16_stereo_urb(
+        &self,
+        out_buf: &[u8],
+        ranges: &[(usize, usize)],
+        gain: f32,
+        muted: bool,
+    ) {
+        if ranges.is_empty() {
+            return;
+        }
+        let scale = if muted { 0.0 } else { gain } / 32768.0;
+        let mut ring = self.speaker_ring.lock();
+        for &(start, end) in ranges {
+            if let Some(bytes) = out_buf.get(start..end) {
+                for frame in bytes.chunks_exact(4) {
+                    let l = i16::from_le_bytes([frame[0], frame[1]]) as f32 * scale;
+                    let r = i16::from_le_bytes([frame[2], frame[3]]) as f32 * scale;
+                    if ring.len() >= RING_CAP_FRAMES {
+                        ring.pop_front();
+                    }
+                    ring.push_back((l.clamp(-1.0, 1.0), r.clamp(-1.0, 1.0)));
+                }
+            }
+        }
+        if ring.len() > RING_LAG_LIMIT {
+            let drop_n = ring.len() - SPEAKER_TRIM_TARGET;
+            ring.drain(..drop_n);
+        }
+    }
+
+    /// Batched 4-channel Quadraphonic DualSense push across all ISO packet slices in a single URB.
+    /// Locks `speaker_ring` once for FL/FR, releases it, then locks `haptics_ring` once for RL/RR.
+    pub fn push_speaker_i16_quad_urb(
+        &self,
+        out_buf: &[u8],
+        ranges: &[(usize, usize)],
+        gains: [f32; 4],
+        muted: bool,
+    ) {
+        if ranges.is_empty() {
+            return;
+        }
+        let scale = if muted {
+            [0.0; 4]
+        } else {
+            [
+                gains[0] / 32768.0,
+                gains[1] / 32768.0,
+                gains[2] / 32768.0,
+                gains[3] / 32768.0,
+            ]
+        };
+        {
+            let mut spk_ring = self.speaker_ring.lock();
+            for &(start, end) in ranges {
+                if let Some(bytes) = out_buf.get(start..end) {
+                    for frame in bytes.chunks_exact(8) {
+                        let fl = i16::from_le_bytes([frame[0], frame[1]]) as f32 * scale[0];
+                        let fr = i16::from_le_bytes([frame[2], frame[3]]) as f32 * scale[1];
+                        if spk_ring.len() >= RING_CAP_FRAMES {
+                            spk_ring.pop_front();
+                        }
+                        spk_ring.push_back((fl.clamp(-1.0, 1.0), fr.clamp(-1.0, 1.0)));
+                    }
+                }
+            }
+            if spk_ring.len() > RING_LAG_LIMIT {
+                let drop_n = spk_ring.len() - SPEAKER_TRIM_TARGET;
+                spk_ring.drain(..drop_n);
+            }
+        }
+        {
+            let mut hap_ring = self.haptics_ring.lock();
+            for &(start, end) in ranges {
+                if let Some(bytes) = out_buf.get(start..end) {
+                    for frame in bytes.chunks_exact(8) {
+                        let rl = i16::from_le_bytes([frame[4], frame[5]]) as f32 * scale[2];
+                        let rr = i16::from_le_bytes([frame[6], frame[7]]) as f32 * scale[3];
+                        if hap_ring.len() >= RING_CAP_FRAMES {
+                            hap_ring.pop_front();
+                        }
+                        hap_ring.push_back((rl.clamp(-1.0, 1.0), rr.clamp(-1.0, 1.0)));
+                    }
+                }
+            }
+            if hap_ring.len() > RING_LAG_LIMIT {
+                let drop_n = hap_ring.len() - SPEAKER_TRIM_TARGET;
+                hap_ring.drain(..drop_n);
+            }
         }
     }
 
@@ -1148,17 +1268,21 @@ fn handle_client(mut stream: TcpStream, shared: Arc<AudioServerShared>) {
 }
 
 fn run_urb_loop(stream: &mut TcpStream, shared: &AudioServerShared, iso_wake: Option<&WakeEvent>) {
-    let _mmcss = MmcssAudioGuard::enter();
+    boost_thread_priority();
+    let mut reader = BufReader::with_capacity(16_384, stream);
     let mut hdr = [0u8; USBIP_HEADER_SIZE];
     let mut out_buf: Vec<u8> = Vec::with_capacity(4096);
     let mut iso_buf: Vec<u8> = Vec::with_capacity(1024);
+    let mut pkt_ranges: Vec<(usize, usize)> = Vec::with_capacity(32);
     let mut out_clock = Instant::now()
         .checked_sub(Duration::from_secs(1))
         .unwrap_or_else(Instant::now);
     let mut in_clock = out_clock;
+    let mut out_frame: Option<u32> = None;
+    let mut in_frame: Option<u32> = None;
 
     while !shared.shutdown.load(Ordering::Acquire) {
-        if stream.read_exact(&mut hdr).is_err() {
+        if reader.read_exact(&mut hdr).is_err() {
             break;
         }
         let command = u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
@@ -1186,7 +1310,7 @@ fn run_urb_loop(stream: &mut TcpStream, shared: &AudioServerShared, iso_wake: Op
                         break;
                     }
                     out_buf.resize(len, 0);
-                    if stream.read_exact(&mut out_buf).is_err() {
+                    if reader.read_exact(&mut out_buf).is_err() {
                         break;
                     }
                 }
@@ -1197,7 +1321,7 @@ fn run_urb_loop(stream: &mut TcpStream, shared: &AudioServerShared, iso_wake: Op
                         break;
                     }
                     iso_buf.resize(num_packets * 16, 0);
-                    if stream.read_exact(&mut iso_buf).is_err() {
+                    if reader.read_exact(&mut iso_buf).is_err() {
                         break;
                     }
                     packets.reserve(num_packets);
@@ -1229,40 +1353,71 @@ fn run_urb_loop(stream: &mut TcpStream, shared: &AudioServerShared, iso_wake: Op
                             let ctl = shared.control.lock();
                             (ctl.spk_gain(), ctl.spk_mute)
                         };
+                        pkt_ranges.clear();
                         for pkt in &mut packets {
                             let start = pkt.offset as usize;
                             let end = start.saturating_add(pkt.length as usize);
                             if end <= out_buf.len() {
-                                shared.bridge.push_speaker_i16_stereo(
-                                    &out_buf[start..end],
-                                    gain,
-                                    muted,
-                                );
+                                pkt_ranges.push((start, end));
                             }
                             pkt.actual_length = pkt.length;
                             pkt.status = 0;
                         }
-                        let due = schedule_iso_due(&mut out_clock, Instant::now(), packets.len());
-                        shared.iso_out_pending.lock().push_back(PendingIsoUrb {
-                            seqnum,
+                        shared.bridge.push_speaker_i16_stereo_urb(
+                            &out_buf,
+                            &pkt_ranges,
+                            gain,
+                            muted,
+                        );
+                        let (due, assigned_start_frame) = schedule_iso_urb(
+                            &mut out_clock,
+                            &mut out_frame,
+                            Instant::now(),
+                            current_usb_frame_ms(),
                             start_frame,
-                            due,
-                            packets,
-                        });
-                        if let Some(ev) = iso_wake {
-                            ev.signal();
+                            packets.len(),
+                        );
+                        let was_empty = {
+                            let mut q = shared.iso_out_pending.lock();
+                            let empty = q.is_empty();
+                            q.push_back(PendingIsoUrb {
+                                seqnum,
+                                start_frame: assigned_start_frame,
+                                due,
+                                packets,
+                            });
+                            empty
+                        };
+                        if was_empty {
+                            if let Some(ev) = iso_wake {
+                                ev.signal();
+                            }
                         }
                     }
                     (EP_ISO_IN, USBIP_DIR_IN) if !packets.is_empty() => {
-                        let due = schedule_iso_due(&mut in_clock, Instant::now(), packets.len());
-                        shared.iso_in_pending.lock().push_back(PendingIsoUrb {
-                            seqnum,
+                        let (due, assigned_start_frame) = schedule_iso_urb(
+                            &mut in_clock,
+                            &mut in_frame,
+                            Instant::now(),
+                            current_usb_frame_ms(),
                             start_frame,
-                            due,
-                            packets,
-                        });
-                        if let Some(ev) = iso_wake {
-                            ev.signal();
+                            packets.len(),
+                        );
+                        let was_empty = {
+                            let mut q = shared.iso_in_pending.lock();
+                            let empty = q.is_empty();
+                            q.push_back(PendingIsoUrb {
+                                seqnum,
+                                start_frame: assigned_start_frame,
+                                due,
+                                packets,
+                            });
+                            empty
+                        };
+                        if was_empty {
+                            if let Some(ev) = iso_wake {
+                                ev.signal();
+                            }
                         }
                     }
                     _ => {
@@ -1283,6 +1438,7 @@ fn run_urb_loop(stream: &mut TcpStream, shared: &AudioServerShared, iso_wake: Op
                             out_clock = Instant::now()
                                 .checked_sub(Duration::from_secs(1))
                                 .unwrap_or_else(Instant::now);
+                            out_frame = None;
                         }
                         removed = true;
                     }
@@ -1295,6 +1451,7 @@ fn run_urb_loop(stream: &mut TcpStream, shared: &AudioServerShared, iso_wake: Op
                             in_clock = Instant::now()
                                 .checked_sub(Duration::from_secs(1))
                                 .unwrap_or_else(Instant::now);
+                            in_frame = None;
                         }
                         removed = true;
                     }
@@ -1381,26 +1538,10 @@ impl Drop for HighResTimer {
     }
 }
 
-struct MmcssAudioGuard(HANDLE);
-
-impl MmcssAudioGuard {
-    fn enter() -> Option<Self> {
-        let mut task_index = 0u32;
-        unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task_index) }
-            .or_else(|_| {
-                let mut idx = 0u32;
-                unsafe { AvSetMmThreadCharacteristicsW(w!("Games"), &mut idx) }
-            })
-            .ok()
-            .map(Self)
-    }
-}
-
-impl Drop for MmcssAudioGuard {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = AvRevertMmThreadCharacteristics(self.0);
-        }
+#[inline]
+fn boost_thread_priority() {
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     }
 }
 
@@ -1409,7 +1550,7 @@ fn iso_pacer_loop(
     stop: Arc<AtomicBool>,
     iso_wake: Option<Arc<WakeEvent>>,
 ) {
-    let _mmcss = MmcssAudioGuard::enter();
+    boost_thread_priority();
     let timer = HighResTimer::new();
     let mut pcm_buf: Vec<u8> = Vec::with_capacity(4096);
     let mut tx_buf: Vec<u8> = Vec::with_capacity(4096);
@@ -1784,24 +1925,91 @@ mod tests {
             chunk_480.extend_from_slice(&(-16384_i16).to_le_bytes());
         }
 
-        // First 480 frames (< 960 prebuffer) holds silence and preserves queued frames.
+        // First two 480-frame chunks (< 1440 prebuffer) hold silence and preserve queued frames.
         bridge.push_speaker_i16_stereo(&chunk_480, 1.0, false);
         assert!(!bridge.pull_speaker_512(&mut out));
         assert!(out.iter().all(|&s| s == 0.0));
         assert_eq!(bridge.speaker_ring.lock().len(), 480);
 
-        // Second 480 frames reaches 960 -> primes and pulls 512 frames.
+        bridge.push_speaker_i16_stereo(&chunk_480, 1.0, false);
+        assert!(!bridge.pull_speaker_512(&mut out));
+        assert!(out.iter().all(|&s| s == 0.0));
+        assert_eq!(bridge.speaker_ring.lock().len(), 960);
+
+        // Third 480-frame chunk reaches 1440 -> primes and pulls 512 frames, leaving 928.
         bridge.push_speaker_i16_stereo(&chunk_480, 1.0, false);
         assert!(bridge.pull_speaker_512(&mut out));
         assert!((out[0] - 0.5).abs() < 1e-4);
         assert!((out[1] + 0.5).abs() < 1e-4);
-        assert_eq!(bridge.speaker_ring.lock().len(), 448);
+        assert_eq!(bridge.speaker_ring.lock().len(), 928);
 
-        // Remaining 448 frames drain cleanly with zero-padded tail and reset primed state.
+        // Next pull drains 512 frames, leaving 416.
         assert!(bridge.pull_speaker_512(&mut out));
-        assert!((out[447 * 2] - 0.5).abs() < 1e-4);
-        assert!(out[448 * 2..].iter().all(|&s| s == 0.0));
+        assert_eq!(bridge.speaker_ring.lock().len(), 416);
+
+        // Remaining 416 frames drain cleanly with zero-padded tail and reset primed state.
+        assert!(bridge.pull_speaker_512(&mut out));
+        assert!((out[415 * 2] - 0.5).abs() < 1e-4);
+        assert!(out[416 * 2..].iter().all(|&s| s == 0.0));
         assert_eq!(bridge.speaker_ring.lock().len(), 0);
         assert!(!bridge.speaker_primed.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn batched_urb_pushes_match_per_packet_samples() {
+        let bridge = SharedAudioBridge::new();
+
+        // 2 stereo packets of 2 frames each = 16 bytes
+        let mut stereo_buf = Vec::new();
+        for &(l, r) in &[(16384_i16, -16384_i16), (8192, -8192), (4096, -4096), (2048, -2048)] {
+            stereo_buf.extend_from_slice(&l.to_le_bytes());
+            stereo_buf.extend_from_slice(&r.to_le_bytes());
+        }
+        bridge.push_speaker_i16_stereo_urb(&stereo_buf, &[(0, 8), (8, 16)], 1.0, false);
+        {
+            let ring = bridge.speaker_ring.lock();
+            assert_eq!(ring.len(), 4);
+            assert!((ring[0].0 - 0.5).abs() < 1e-4 && (ring[0].1 + 0.5).abs() < 1e-4);
+            assert!((ring[3].0 - 0.0625).abs() < 1e-4 && (ring[3].1 + 0.0625).abs() < 1e-4);
+        }
+        bridge.clear_speaker();
+
+        // 2 quad packets of 1 frame each = 16 bytes
+        let mut quad_buf = Vec::new();
+        for &(fl, fr, rl, rr) in &[(16384_i16, -16384_i16, 8192_i16, -8192_i16), (8192, 4096, -4096, 16384)] {
+            quad_buf.extend_from_slice(&fl.to_le_bytes());
+            quad_buf.extend_from_slice(&fr.to_le_bytes());
+            quad_buf.extend_from_slice(&rl.to_le_bytes());
+            quad_buf.extend_from_slice(&rr.to_le_bytes());
+        }
+        bridge.push_speaker_i16_quad_urb(&quad_buf, &[(0, 8), (8, 16)], [1.0, 0.5, 1.0, 0.25], false);
+        let spk = bridge.speaker_ring.lock();
+        let hap = bridge.haptics_ring.lock();
+        assert_eq!(spk.len(), 2);
+        assert_eq!(hap.len(), 2);
+        assert!((spk[0].0 - 0.5).abs() < 1e-4 && (spk[0].1 + 0.25).abs() < 1e-4);
+        assert!((hap[0].0 - 0.25).abs() < 1e-4 && (hap[0].1 + 0.0625).abs() < 1e-4);
+        assert!((spk[1].0 - 0.25).abs() < 1e-4 && (spk[1].1 - 0.0625).abs() < 1e-4);
+        assert!((hap[1].0 + 0.125).abs() < 1e-4 && (hap[1].1 - 0.125).abs() < 1e-4);
+    }
+
+    #[test]
+    fn schedule_iso_urb_advances_start_frame_monotonically() {
+        let t0 = Instant::now();
+        let mut clock = t0.checked_sub(Duration::from_secs(1)).unwrap_or(t0);
+        let mut frame_cursor: Option<u32> = None;
+
+        let (due1, f1) = schedule_iso_urb(&mut clock, &mut frame_cursor, t0, 2000, 0, 10);
+        let (due2, f2) = schedule_iso_urb(
+            &mut clock,
+            &mut frame_cursor,
+            t0 + Duration::from_micros(200),
+            2000,
+            0,
+            10,
+        );
+        assert_eq!((due1, f1), (t0 + Duration::from_millis(10), 2000));
+        assert_eq!((due2, f2), (t0 + Duration::from_millis(20), 2010));
+        assert_eq!(frame_cursor, Some(2020));
     }
 }

@@ -6,6 +6,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
+use parking_lot::Mutex;
 use rusty_opus::{Application, Bandwidth, OpusDecoder, OpusEncoder};
 use tracing::{debug, info, warn};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, S_FALSE, S_OK};
@@ -19,11 +20,11 @@ use windows::Win32::System::Com::{
     CoUninitialize,
 };
 use windows::Win32::System::Threading::{
-    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW,
-    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, SetWaitableTimerEx,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW, CreateWaitableTimerExW, GetCurrentThread,
+    SetEvent, SetThreadPriority, SetWaitableTimerEx, THREAD_PRIORITY_ABOVE_NORMAL,
     TIMER_ALL_ACCESS, WaitForSingleObject,
 };
-use windows::core::{GUID, w};
+use windows::core::GUID;
 
 use super::profile::ControllerProfile;
 use crate::emu::audio_device::SharedAudioBridge;
@@ -44,8 +45,8 @@ const OPUS_FRAME_SAMPLES: usize = 480; // 10.0 ms at 48 kHz
 const TICK_INTERVAL_US: u64 = 10_667;
 const SILENCE_HANGOVER: Duration = Duration::from_secs(2);
 const RING_CAP_FRAMES: usize = 9600; // 200 ms at 48 kHz
-const RING_LAG_LIMIT_FRAMES: usize = 2400; // 50 ms max cushion
-const RING_LAG_TRIM_TARGET: usize = 1440; // 30 ms target after trim
+const RING_LAG_LIMIT_FRAMES: usize = 3600; // 75 ms max cushion
+const RING_LAG_TRIM_TARGET: usize = 1920; // 40 ms target after trim
 const WAVE_FORMAT_PCM: u16 = 0x0001;
 const WAVE_FORMAT_IEEE_FLOAT: u16 = 0x0003;
 const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
@@ -308,7 +309,7 @@ impl WasapiLoopback {
             let parse_res = parse_wave_format(pwfx);
             let init_res = match parse_res {
                 Ok((src_rate, channels, format)) => {
-                    let hns_buffer = 400_000_i64; // 40 ms
+                    let hns_buffer = 1_000_000_i64; // 100 ms
                     audio_client
                         .Initialize(
                             AUDCLNT_SHAREMODE_SHARED,
@@ -515,8 +516,147 @@ impl Drop for HighResTimer {
     }
 }
 
+struct WakeEvent(HANDLE);
+
+unsafe impl Send for WakeEvent {}
+unsafe impl Sync for WakeEvent {}
+
+impl WakeEvent {
+    fn new() -> Option<Self> {
+        unsafe { CreateEventW(None, false, false, None) }.ok().map(Self)
+    }
+
+    fn signal(&self) {
+        unsafe {
+            let _ = SetEvent(self.0);
+        }
+    }
+
+    fn wait_ms(&self, ms: u32) {
+        unsafe {
+            let _ = WaitForSingleObject(self.0, ms);
+        }
+    }
+}
+
+impl Drop for WakeEvent {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+fn merge_output_state(dst: &mut OutputState, src: &OutputState) {
+    if src.update_rumble {
+        dst.update_rumble = true;
+        dst.motor_left = src.motor_left;
+        dst.motor_right = src.motor_right;
+    }
+    if src.update_headphone_volume {
+        dst.update_headphone_volume = true;
+        dst.headphone_volume = src.headphone_volume;
+    }
+    if src.update_speaker_volume {
+        dst.update_speaker_volume = true;
+        dst.speaker_volume = src.speaker_volume;
+    }
+    if src.update_mic_volume {
+        dst.update_mic_volume = true;
+        dst.mic_volume = src.mic_volume;
+    }
+    if src.update_audio_control {
+        dst.update_audio_control = true;
+        dst.audio_control = src.audio_control;
+    }
+    if src.unmute_audio {
+        dst.unmute_audio = true;
+    }
+    if src.update_mic_mute_led {
+        dst.update_mic_mute_led = true;
+        dst.mic_mute_led = src.mic_mute_led;
+    }
+    if src.update_lightbar {
+        dst.update_lightbar = true;
+        dst.lightbar_rgb = src.lightbar_rgb;
+    }
+    if src.update_player_leds {
+        dst.update_player_leds = true;
+        dst.player_leds = src.player_leds;
+    }
+    if src.update_led_brightness {
+        dst.update_led_brightness = true;
+        dst.led_brightness = src.led_brightness;
+    }
+    if src.update_right_trigger {
+        dst.update_right_trigger = true;
+        dst.right_trigger = src.right_trigger;
+    }
+    if src.update_left_trigger {
+        dst.update_left_trigger = true;
+        dst.left_trigger = src.left_trigger;
+    }
+    dst.disable_led_fade = src.disable_led_fade;
+}
+
+/// Coalescing mailbox for Bluetooth `0x31` control reports submitted by `session_loop`
+/// so the input-reading thread never blocks on Bluetooth `WriteFile` or races with
+/// `0x32`/`0x35` audio/haptics writes across two HID handles.
+pub struct BtControlMailbox {
+    queue: Mutex<VecDeque<OutputState>>,
+    wake: Option<WakeEvent>,
+}
+
+impl BtControlMailbox {
+    pub fn new() -> Self {
+        Self {
+            queue: Mutex::new(VecDeque::with_capacity(4)),
+            wake: WakeEvent::new(),
+        }
+    }
+
+    pub fn enqueue(&self, state: OutputState) {
+        {
+            let mut q = self.queue.lock();
+            let can_merge = q.back().is_some_and(|back| {
+                back.reset_lightbar == state.reset_lightbar
+                    && back.fade_lightbar_blue == state.fade_lightbar_blue
+            });
+            if can_merge {
+                if let Some(back) = q.back_mut() {
+                    merge_output_state(back, &state);
+                }
+            } else if q.len() < 4 {
+                q.push_back(state);
+            } else if let Some(back) = q.back_mut() {
+                *back = state;
+            }
+        }
+        self.signal();
+    }
+
+    pub fn pop(&self) -> Option<OutputState> {
+        self.queue.lock().pop_front()
+    }
+
+    pub fn signal(&self) {
+        if let Some(ev) = self.wake.as_ref() {
+            ev.signal();
+        }
+    }
+
+    pub fn wait_ms(&self, ms: u32) {
+        if let Some(ev) = self.wake.as_ref() {
+            ev.wait_ms(ms);
+        } else {
+            thread::sleep(Duration::from_millis(ms as u64));
+        }
+    }
+}
+
 pub struct BtAudioWorkerHandle {
     pub telemetry: Arc<BtAudioTelemetry>,
+    ctrl_mailbox: Arc<BtControlMailbox>,
     stop_flag: Arc<AtomicBool>,
     join_handle: Option<JoinHandle<()>>,
 }
@@ -531,8 +671,10 @@ impl BtAudioWorkerHandle {
         cloak_enabled: Arc<AtomicBool>,
     ) -> Self {
         let telemetry = Arc::new(BtAudioTelemetry::default());
+        let ctrl_mailbox = Arc::new(BtControlMailbox::new());
         let stop_flag = Arc::new(AtomicBool::new(false));
         let tel_c = Arc::clone(&telemetry);
+        let ctrl_c = Arc::clone(&ctrl_mailbox);
         let stop_c = Arc::clone(&stop_flag);
 
         let join_handle = thread::Builder::new()
@@ -546,6 +688,7 @@ impl BtAudioWorkerHandle {
                     bridge,
                     cloak_enabled,
                     tel_c,
+                    ctrl_c,
                     stop_c,
                 );
             })
@@ -553,13 +696,20 @@ impl BtAudioWorkerHandle {
 
         Self {
             telemetry,
+            ctrl_mailbox,
             stop_flag,
             join_handle,
         }
     }
 
+    #[inline]
+    pub fn enqueue_control(&self, state: OutputState) {
+        self.ctrl_mailbox.enqueue(state);
+    }
+
     pub fn stop(&mut self) {
         self.stop_flag.store(true, Ordering::Release);
+        self.ctrl_mailbox.signal();
         if let Some(h) = self.join_handle.take() {
             let _ = h.join();
         }
@@ -579,7 +729,7 @@ fn create_ds5_opus_encoder() -> Result<OpusEncoder, String> {
     enc.use_cbr = true;
     enc.use_dtx = false;
     enc.force_bandwidth = Some(Bandwidth::Fullband);
-    enc.complexity = 5;
+    enc.complexity = 1;
     Ok(enc)
 }
 
@@ -595,29 +745,31 @@ fn peak_u8(buf: &[f32]) -> u8 {
     (peak.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-struct MmcssAudioGuard(HANDLE);
-
-impl MmcssAudioGuard {
-    fn enter() -> Option<Self> {
-        let mut task_index = 0u32;
-        unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task_index) }
-            .or_else(|_| {
-                let mut idx = 0u32;
-                unsafe { AvSetMmThreadCharacteristicsW(w!("Games"), &mut idx) }
-            })
-            .ok()
-            .map(Self)
-    }
-}
-
-impl Drop for MmcssAudioGuard {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = AvRevertMmThreadCharacteristics(self.0);
+fn drain_pending_controls(
+    ctrl_mailbox: &BtControlMailbox,
+    write_handle: &mut DualSenseWriteHandle,
+    ctrl_bt_seq: &mut u8,
+    max_writes: usize,
+) {
+    for _ in 0..max_writes {
+        let Some(ctrl_state) = ctrl_mailbox.pop() else {
+            break;
+        };
+        if encode_output_report(
+            &ctrl_state,
+            Transport::Bluetooth,
+            *ctrl_bt_seq,
+            write_handle.write_buf_mut(),
+        )
+        .is_ok()
+        {
+            *ctrl_bt_seq = (*ctrl_bt_seq + 1) & 0x0F;
+            let _ = write_handle.write_report(50);
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bt_audio_worker_loop(
     device_path: String,
     output_report_len: usize,
@@ -626,9 +778,12 @@ fn bt_audio_worker_loop(
     bridge: Arc<SharedAudioBridge>,
     cloak_enabled: Arc<AtomicBool>,
     telemetry: Arc<BtAudioTelemetry>,
+    ctrl_mailbox: Arc<BtControlMailbox>,
     stop_flag: Arc<AtomicBool>,
 ) {
-    let _mmcss = MmcssAudioGuard::enter();
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    }
     let com_hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let com_owned = com_hr == S_OK || com_hr == S_FALSE;
 
@@ -759,10 +914,11 @@ fn bt_audio_worker_loop(
             telemetry.mic_level.store(0, Ordering::Release);
         }
 
-        let want_wasapi = prof.bt_haptics_enabled
-            && !(prof.virtual_speaker_device && bridge.speaker_endpoint_open.load(Ordering::Acquire));
-        let want_virt_spk = prof.virtual_speaker_device;
-        if !want_wasapi && !want_virt_spk && !spk_test_on && !hap_test_on {
+        let virt_spk_open = bridge.speaker_endpoint_open.load(Ordering::Acquire);
+        let want_wasapi = prof.bt_haptics_enabled && !virt_spk_open;
+        let want_virt_spk = prof.virtual_speaker_device && virt_spk_open;
+        let want_native_hap = virt_spk_open && prof.bt_haptics_enabled;
+        if !want_wasapi && !want_virt_spk && !want_native_hap && !spk_test_on && !hap_test_on {
             if wasapi.is_some() {
                 wasapi = None;
                 ring.buf.clear();
@@ -838,7 +994,9 @@ fn bt_audio_worker_loop(
                 }
             }
 
-            thread::sleep(Duration::from_millis(if want_mic { 5 } else { 30 }));
+            drain_pending_controls(&ctrl_mailbox, &mut write_handle, &mut ctrl_bt_seq, 4);
+
+            ctrl_mailbox.wait_ms(if want_mic { 5 } else { 30 });
             next_tick = Instant::now() + tick_dur;
             continue;
         }
@@ -899,7 +1057,7 @@ fn bt_audio_worker_loop(
         }
         let spk_peak = peak_u8(&spk_512);
         let now = Instant::now();
-        if spk_peak > 1 {
+        if spk_peak > 2 {
             last_spk_audible = Some(now);
         }
         let send_speaker = (want_virt_spk || chime_mixed)
@@ -909,17 +1067,23 @@ fn bt_audio_worker_loop(
         if has_native_quad_haptics {
             hap_512.copy_from_slice(&virt_hap_512);
         } else if prof.bt_haptics_enabled {
-            let src_slice = if want_virt_spk && bridge.speaker_endpoint_open.load(Ordering::Acquire) {
+            let src_slice = if want_virt_spk {
                 &virt_spk_512
             } else {
                 &pull_512
             };
-            hap_512.copy_from_slice(src_slice);
-            haptics_lpf.process_in_place(&mut hap_512);
-            for s in &mut hap_512 {
-                if s.abs() < 0.004 {
-                    *s = 0.0;
+            if peak_u8(src_slice) > 0
+                || last_hap_audible.is_some_and(|t| now.duration_since(t) <= SILENCE_HANGOVER)
+            {
+                hap_512.copy_from_slice(src_slice);
+                haptics_lpf.process_in_place(&mut hap_512);
+                for s in &mut hap_512 {
+                    if s.abs() < 0.004 {
+                        *s = 0.0;
+                    }
                 }
+            } else {
+                hap_512.fill(0.0);
             }
         } else {
             hap_512.fill(0.0);
@@ -965,6 +1129,7 @@ fn bt_audio_worker_loop(
             .store(if send_speaker { spk_peak } else { 0 }, Ordering::Release);
         telemetry.haptics_level.store(hap_peak, Ordering::Release);
 
+        let mut audio_write_ok = true;
         if send_speaker || send_haptics {
             let effective_route = prof
                 .bt_audio_route
@@ -1082,12 +1247,14 @@ fn bt_audio_worker_loop(
                 mic_session_open = want_mic;
                 last_mic_toggle_sent = Some(Instant::now());
                 if let Err(e) = write_handle.write_report(50) {
+                    audio_write_ok = false;
                     if !write_failed_logged {
                         warn!(error = %e, "DualSense BT audio HID write failed");
                         write_failed_logged = true;
                     }
                     thread::sleep(Duration::from_millis(20));
                 } else {
+                    audio_write_ok = true;
                     write_failed_logged = false;
                 }
             }
@@ -1111,6 +1278,11 @@ fn bt_audio_worker_loop(
                 last_mic_toggle_sent = Some(Instant::now());
                 let _ = write_handle.write_report(50);
             }
+        }
+
+        if audio_write_ok {
+            let max_ctrl = if send_speaker || send_haptics { 1 } else { 2 };
+            drain_pending_controls(&ctrl_mailbox, &mut write_handle, &mut ctrl_bt_seq, max_ctrl);
         }
 
         // Absolute schedule pacing; never burst catch-up frames, and never insert
@@ -1238,5 +1410,41 @@ mod tests {
             .unwrap();
         assert_eq!(decoded, OPUS_FRAME_SAMPLES);
         assert!(peak_u8(&out_pcm) > 50);
+    }
+
+    #[test]
+    fn bt_control_mailbox_coalesces_fields_and_preserves_lightbar_reset_order() {
+        use crate::protocol::AdaptiveTriggerEffect;
+
+        let mb = BtControlMailbox::new();
+        mb.enqueue(OutputState {
+            reset_lightbar: true,
+            ..Default::default()
+        });
+        mb.enqueue(OutputState {
+            update_lightbar: true,
+            lightbar_rgb: [10, 20, 30],
+            ..Default::default()
+        });
+        mb.enqueue(OutputState {
+            update_right_trigger: true,
+            right_trigger: AdaptiveTriggerEffect::Weapon {
+                start_position: 2,
+                end_position: 6,
+                strength: 7,
+            },
+            ..Default::default()
+        });
+
+        let first = mb.pop().expect("reset packet preserved first");
+        assert!(first.reset_lightbar);
+        assert!(!first.update_lightbar);
+
+        let second = mb.pop().expect("lightbar + trigger coalesced");
+        assert!(!second.reset_lightbar);
+        assert!(second.update_lightbar);
+        assert_eq!(second.lightbar_rgb, [10, 20, 30]);
+        assert!(second.update_right_trigger);
+        assert!(mb.pop().is_none());
     }
 }
