@@ -4,7 +4,7 @@
 </h1>
 
 <p align="center">
-  Fast, lightweight Windows app for PlayStation 5 DualSense and DualSense Edge controllers — built in Rust with a GPU-accelerated <a href="https://gpui.rs">GPUI</a> interface.
+  Fast, lightweight Windows app for PlayStation 5 DualSense and DualSense Edge controllers, built in Rust with a GPU-accelerated <a href="https://gpui.rs/">GPUI</a> interface.
 </p>
 
 ![DSMaster Overview](assets/screenshot.jpg)
