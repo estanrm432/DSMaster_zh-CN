@@ -10,7 +10,7 @@ use gpui::{
 use super::icons::{check_icon, close_x_icon, info_icon};
 use super::theme::{
     ACCENT, ACCENT_FG, ACCENT_SOLID, ACCENT_SOLID_HOVER, BORDER, BORDER_STRONG, DANGER,
-    DANGER_BORDER, DANGER_SURFACE, DANGER_SURFACE_HOVER, DRAWER_BG, FONT_MONO, FONT_SANS, RAIL_BG,
+    DANGER_BORDER, DANGER_SURFACE, DANGER_SURFACE_HOVER, DRAWER_BG, FONT_SANS, RAIL_BG,
     SUCCESS, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED, TEXT_SECONDARY, WELL_BG,
     ZONE_SECONDARY, color, color_alpha, hsv_to_rgb, overlay_shadow, rgb_to_u32,
 };
@@ -549,7 +549,6 @@ pub fn meter_row_with_width(
                 .flex_shrink_0()
                 .text_right()
                 .text_size(px(13.0))
-                .font_family(FONT_MONO)
                 .text_color(color(TEXT))
                 .child(format!("{value}")),
         )
@@ -763,14 +762,11 @@ pub fn deadzone_showcase(raw: [u8; 2], out: [u8; 2], tuning: StickTuning, connec
         "Move stick to test".to_owned()
     };
 
-    let mut readout_el = div()
+    let readout_el = div()
         .text_xs()
         .whitespace_nowrap()
         .text_color(color(TEXT_SECONDARY))
         .child(readout);
-    if connected {
-        readout_el = readout_el.font_family(FONT_MONO);
-    }
 
     div()
         .w(px(144.0))
@@ -1020,7 +1016,6 @@ pub fn trigger_travel_gauge(
                 .child(
                     div()
                         .text_size(px(13.0))
-                        .font_family(FONT_MONO)
                         .text_color(color(if analog > 4 { ACCENT } else { TEXT_SECONDARY }))
                         .child(format!("{pct}% · {analog}")),
                 ),
@@ -1424,16 +1419,13 @@ pub fn text_tooltip(
 }
 
 /// Compact key-value tile for the Device Info diagnostics grid
-pub fn info_kv_tile(label: &'static str, value: impl Into<SharedString>, mono: bool) -> Div {
-    let mut val_el = div()
+pub fn info_kv_tile(label: &'static str, value: impl Into<SharedString>) -> Div {
+    let val_el = div()
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
         .text_color(color(TEXT))
         .whitespace_nowrap()
         .child(value.into());
-    if mono {
-        val_el = val_el.font_family(FONT_MONO);
-    }
     div()
         .flex_1()
         .min_w(px(180.0))

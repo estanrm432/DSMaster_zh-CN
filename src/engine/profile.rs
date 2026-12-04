@@ -23,15 +23,17 @@ pub enum LightbarMode {
     Rainbow,
     BatteryIndicator,
     TriggerReactive,
+    RumbleReactive,
 }
 
 impl LightbarMode {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Static,
         Self::Breathing,
         Self::Rainbow,
         Self::BatteryIndicator,
         Self::TriggerReactive,
+        Self::RumbleReactive,
     ];
 
     pub fn label(self) -> &'static str {
@@ -41,12 +43,16 @@ impl LightbarMode {
             Self::Rainbow => "Rainbow",
             Self::BatteryIndicator => "Battery",
             Self::TriggerReactive => "Trigger",
+            Self::RumbleReactive => "Rumble",
         }
     }
 
     #[inline]
     pub fn uses_custom_color(self) -> bool {
-        matches!(self, Self::Static | Self::Breathing | Self::TriggerReactive)
+        matches!(
+            self,
+            Self::Static | Self::Breathing | Self::TriggerReactive | Self::RumbleReactive
+        )
     }
 }
 
@@ -1290,5 +1296,10 @@ mod tests {
         prof.set_custom_lightbar_rgb([242, 208, 107]);
         assert_eq!(prof.lightbar_mode, LightbarMode::TriggerReactive);
         assert_eq!(prof.lightbar_rgb, [242, 208, 107]);
+
+        prof.lightbar_mode = LightbarMode::RumbleReactive;
+        prof.set_custom_lightbar_rgb([255, 80, 32]);
+        assert_eq!(prof.lightbar_mode, LightbarMode::RumbleReactive);
+        assert_eq!(prof.lightbar_rgb, [255, 80, 32]);
     }
 }

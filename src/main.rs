@@ -54,10 +54,6 @@ fn main() {
             Cow::Borrowed(include_bytes!("../assets/fonts/DMSans-500.ttf").as_slice()),
             Cow::Borrowed(include_bytes!("../assets/fonts/DMSans-600.ttf").as_slice()),
             Cow::Borrowed(include_bytes!("../assets/fonts/DMSans-700.ttf").as_slice()),
-            Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-400.ttf").as_slice()),
-            Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-500.ttf").as_slice()),
-            Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-600.ttf").as_slice()),
-            Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-700.ttf").as_slice()),
         ]);
 
         let bounds = Bounds::centered(None, size(px(1560.0), px(940.0)), cx);

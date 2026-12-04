@@ -1,7 +1,6 @@
 use gpui::{BoxShadow, Hsla, Rgba, point, px, rgb, rgba};
 
 pub const FONT_SANS: &str = "DM Sans";
-pub const FONT_MONO: &str = "JetBrains Mono";
 
 // Quiet cool-graphite neutral ramp (surface steps + 7% hairlines, zero glow)
 pub const RAIL_BG: u32 = 0x101214; // Far-left icon rail & custom frameless titlebar

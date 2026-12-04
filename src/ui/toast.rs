@@ -32,7 +32,6 @@ const SVG_EDGE_BLACK: &str = include_str!("../../assets/toast_svgs/edge black.sv
 const NOTIFY_WAV_BYTES: &[u8] = include_bytes!("../../assets/notify.wav");
 const FONT_DMSANS_500: &[u8] = include_bytes!("../../assets/fonts/DMSans-500.ttf");
 const FONT_DMSANS_600: &[u8] = include_bytes!("../../assets/fonts/DMSans-600.ttf");
-const FONT_JBMONO_500: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-500.ttf");
 
 const TOAST_CLASS_NAME: &str = "DSMasterToastPopup";
 const CANVAS_W: f32 = 442.0;
@@ -239,7 +238,6 @@ fn build_fontdb() -> Arc<resvg::usvg::fontdb::Database> {
     let mut db = resvg::usvg::fontdb::Database::new();
     db.load_font_data(FONT_DMSANS_500.to_vec());
     db.load_font_data(FONT_DMSANS_600.to_vec());
-    db.load_font_data(FONT_JBMONO_500.to_vec());
     Arc::new(db)
 }
 
@@ -280,7 +278,7 @@ fn build_banner_svg(payload: &ToastPayload) -> String {
             String::new()
         } else {
             format!(
-                r##"<text x="391" y="62" text-anchor="middle" font-family="JetBrains Mono" font-weight="500" font-size="11.5" fill="#c8d0dc">{pct_label}</text>"##
+                r##"<text x="391" y="62" text-anchor="middle" font-family="DM Sans" font-weight="500" font-size="11.5" fill="#c8d0dc">{pct_label}</text>"##
             )
         };
         let text_svg = format!(

@@ -33,10 +33,10 @@ use self::icons::{
 };
 use self::theme::{
     ACCENT, ACCENT_FG, ACCENT_SOLID, ACCENT_SOLID_HOVER, BORDER, BORDER_STRONG, CANVAS_BG,
-    CLOSE_HOVER, DANGER, DANGER_BORDER, DANGER_SURFACE, DRAWER_BG, FONT_MONO, FONT_SANS, RAIL_BG,
+    CLOSE_HOVER, DANGER, DANGER_BORDER, DANGER_SURFACE, DRAWER_BG, FONT_SANS, RAIL_BG,
     SUCCESS, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED, TEXT_SECONDARY, WARN,
     WARN_BORDER, WARN_SURFACE, WELL_BG, ZONE_BLUE, ZONE_SECONDARY, color, color_alpha, hsv_to_rgb,
-    rgb_to_hsv, rgb_to_u32,
+    overlay_shadow, rgb_to_hsv, rgb_to_u32,
 };
 use self::toast::{ToastPayload, show_toast_popup};
 use self::widgets::{
@@ -289,6 +289,12 @@ fn format_connected_notification_body(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TriggerDropdown {
+    Left,
+    Right,
+}
+
 pub struct DsMasterView {
     engine: Option<Engine>,
     engine_error: Option<String>,
@@ -328,6 +334,8 @@ pub struct DsMasterView {
     slider_bounds: Rc<RefCell<[Bounds<Pixels>; SLIDER_SLOTS]>>,
     active_sv_pad: Option<(f32, f32, f32, f32)>,
     sv_pad_bounds: Rc<RefCell<Bounds<Pixels>>>,
+    open_trigger_dropdown: Option<TriggerDropdown>,
+    trigger_dropdown_bounds: Rc<RefCell<[Bounds<Pixels>; 2]>>,
     picker_hsv: (f32, f32, f32),
     main_scroll: ScrollHandle,
     _window_activation_sub: Subscription,
@@ -406,6 +414,8 @@ impl DsMasterView {
             slider_bounds: Rc::new(RefCell::new([Bounds::default(); SLIDER_SLOTS])),
             active_sv_pad: None,
             sv_pad_bounds: Rc::new(RefCell::new(Bounds::default())),
+            open_trigger_dropdown: None,
+            trigger_dropdown_bounds: Rc::new(RefCell::new([Bounds::default(); 2])),
             picker_hsv: initial_hsv,
             main_scroll: ScrollHandle::new(),
             _window_activation_sub: window_activation_sub,
@@ -1720,7 +1730,6 @@ impl DsMasterView {
                                     .justify_between()
                                     .px_1()
                                     .text_xs()
-                                    .font_family(FONT_MONO)
                                     .text_color(color(TEXT_MUTED))
                                     .child(min_label)
                                     .child(max_label),
@@ -1738,7 +1747,6 @@ impl DsMasterView {
                             .items_center()
                             .justify_center()
                             .text_size(px(13.0))
-                            .font_family(FONT_MONO)
                             .font_weight(FontWeight::NORMAL)
                             .text_color(color(TEXT))
                             .flex_shrink_0()
@@ -1993,9 +2001,6 @@ impl DsMasterView {
             device_sub_el = device_sub_el.child(bolt_icon(12.0, SUCCESS));
         }
         device_sub_el = device_sub_el.child(device_sub);
-        if connected {
-            device_sub_el = device_sub_el.font_family(FONT_MONO);
-        }
 
         // Clean text-only Device card (no redundant controller icon)
         let mut device_card = div()
@@ -2031,7 +2036,6 @@ impl DsMasterView {
                             .child(
                                 div()
                                     .text_xs()
-                                    .font_family(FONT_MONO)
                                     .text_color(color(TEXT_MUTED))
                                     .child(transport_label),
                             ),
@@ -2328,16 +2332,11 @@ impl DsMasterView {
         } else {
             format!("{} profiles", self.config.profiles.len())
         };
-        let subtitle_is_exe = active_named.and_then(|p| p.linked_exe.as_ref()).is_some();
-
-        let mut prof_sub = div()
+        let prof_sub = div()
             .text_xs()
             .text_color(color(TEXT_MUTED))
             .whitespace_nowrap()
             .child(subtitle_text);
-        if subtitle_is_exe {
-            prof_sub = prof_sub.font_family(FONT_MONO);
-        }
 
         let prof_trigger = div()
             .id("topbar-profile-btn")
@@ -2576,7 +2575,6 @@ impl DsMasterView {
                     .left(relative(0.036))
                     .top(relative(0.045))
                     .text_xs()
-                    .font_family(FONT_MONO)
                     .text_color(color(gauge_lbl_col))
                     .child("L2"),
             )
@@ -2586,7 +2584,6 @@ impl DsMasterView {
                     .right(relative(0.034))
                     .top(relative(0.045))
                     .text_xs()
-                    .font_family(FONT_MONO)
                     .text_color(color(gauge_lbl_col))
                     .child("R2"),
             )
@@ -2723,7 +2720,6 @@ impl DsMasterView {
                 .child(
                     div()
                         .text_size(px(13.0))
-                        .font_family(FONT_MONO)
                         .text_color(color(TEXT_SECONDARY))
                         .child(format!(
                             "LS {},{} · RS {},{} · L2 {l2_pct}% · R2 {r2_pct}%",
@@ -2761,94 +2757,137 @@ impl DsMasterView {
         let connected = snap.is_some();
 
         // Card 1: Adaptive triggers
-        let mut l2_buttons = div()
-            .flex_1()
-            .min_w(px(0.0))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2();
-        for preset in TriggerPreset::ALL {
-            let active = profile.override_triggers && profile.left_trigger_preset == preset;
-            l2_buttons = l2_buttons.child(
-                pill_button(
-                    SharedString::from(format!("qs-l2-{}", preset.label())),
-                    preset.label(),
-                    active,
-                )
+        let trigger_dd_tile = |id: &'static str,
+                               side: TriggerDropdown,
+                               tag: &'static str,
+                               preset: TriggerPreset,
+                               cx: &mut Context<Self>| {
+            let slot = match side {
+                TriggerDropdown::Left => 0,
+                TriggerDropdown::Right => 1,
+            };
+            let is_open = self.open_trigger_dropdown == Some(side);
+            let bounds_store = Rc::clone(&self.trigger_dropdown_bounds);
+            div()
+                .id(id)
+                .relative()
+                .flex_1()
+                .min_w(px(0.0))
+                .px_3()
+                .py_2()
+                .rounded(px(8.0))
+                .bg(color(WELL_BG))
+                .border_1()
+                .border_color(color(if is_open { ACCENT } else { BORDER }))
+                .cursor_pointer()
+                .hover(move |st| {
+                    st.bg(color(SURFACE_ALT))
+                        .border_color(color(if is_open { ACCENT } else { BORDER_STRONG }))
+                })
+                .tooltip(text_tooltip(trigger_preset_desc(preset)))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let st = this.config.active_settings_mut();
-                    st.override_triggers = true;
-                    st.left_trigger_preset = preset;
-                    this.commit_config(cx);
-                })),
-            );
-        }
-        let l2_pills = div()
-            .w_full()
-            .flex()
-            .items_start()
-            .gap_2()
-            .child(
-                div()
-                    .w(px(24.0))
-                    .h(px(32.0))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .text_size(px(13.0))
-                    .font_family(FONT_MONO)
-                    .text_color(color(TEXT_MUTED))
-                    .child("L2"),
-            )
-            .child(l2_buttons);
+                    this.open_trigger_dropdown = if this.open_trigger_dropdown == Some(side) {
+                        None
+                    } else {
+                        Some(side)
+                    };
+                    cx.notify();
+                }))
+                .child(
+                    div().absolute().inset_0().child(
+                        canvas(
+                            move |bounds, _, _| {
+                                bounds_store.borrow_mut()[slot] = bounds;
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .size_full(),
+                    ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(color(TEXT_MUTED))
+                                        .child(tag),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(color(TEXT_MUTED))
+                                        .child(if is_open { "▴" } else { "▾" }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(color(if profile.override_triggers {
+                                    TEXT
+                                } else {
+                                    TEXT_SECONDARY
+                                }))
+                                .whitespace_nowrap()
+                                .child(preset.label()),
+                        ),
+                )
+        };
 
-        let mut r2_buttons = div()
-            .flex_1()
-            .min_w(px(0.0))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2();
-        for preset in TriggerPreset::ALL {
-            let active = profile.override_triggers && profile.right_trigger_preset == preset;
-            r2_buttons = r2_buttons.child(
-                pill_button(
-                    SharedString::from(format!("qs-r2-{}", preset.label())),
-                    preset.label(),
-                    active,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let st = this.config.active_settings_mut();
-                    st.override_triggers = true;
-                    st.right_trigger_preset = preset;
-                    this.commit_config(cx);
-                })),
-            );
-        }
-        let r2_pills = div()
+        let trigger_dd_row = div()
             .w_full()
             .flex()
-            .items_start()
             .gap_2()
-            .child(
-                div()
-                    .w(px(24.0))
-                    .h(px(32.0))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .text_size(px(13.0))
-                    .font_family(FONT_MONO)
-                    .text_color(color(TEXT_MUTED))
-                    .child("R2"),
+            .child(trigger_dd_tile(
+                "qs-l2-dd",
+                TriggerDropdown::Left,
+                "L2",
+                profile.left_trigger_preset,
+                cx,
+            ))
+            .child(trigger_dd_tile(
+                "qs-r2-dd",
+                TriggerDropdown::Right,
+                "R2",
+                profile.right_trigger_preset,
+                cx,
+            ));
+
+        let trig_dz_pct = (profile.triggers.deadzone as f32 * 100.0 / 255.0).round() as u32;
+        let trig_dz_slider = slider_bar(
+            (trig_dz_pct as f32 / MAX_TRIGGER_DZ_PCT).clamp(0.0, 1.0),
+            ACCENT,
+            ActiveSlider::Trigger.slot(),
+            Rc::clone(&self.slider_bounds),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                this.start_slider_drag(ActiveSlider::Trigger, ev.position.x, cx);
+            }),
+        );
+
+        let hair_on = profile.triggers.hair_trigger < 255;
+        let hair_label = if hair_on {
+            format!(
+                "{}%",
+                (profile.triggers.hair_trigger as f32 * 100.0 / 255.0).round() as u32
             )
-            .child(r2_buttons);
+        } else {
+            "Full".to_owned()
+        };
 
         let triggers_card = div()
             .flex()
             .flex_col()
-            .justify_between()
             .flex_1()
             .min_w(px(312.0))
             .gap_3()
@@ -2902,7 +2941,83 @@ impl DsMasterView {
                                         "Motors use native controller behavior"
                                     }),
                             )
-                            .child(div().flex().flex_col().gap_2().child(l2_pills).child(r2_pills)),
+                            .child(trigger_dd_row),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(color(BORDER))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .text_color(color(TEXT_SECONDARY))
+                                            .child("Trigger deadzone"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(color(TEXT_MUTED))
+                                            .child(format!("{trig_dz_pct}%")),
+                                    ),
+                            )
+                            .child(div().w_full().flex().items_center().child(trig_dz_slider)),
+                    )
+                    .child(
+                        div()
+                            .h(px(24.0))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .text_color(color(TEXT_SECONDARY))
+                                            .child("Hair trigger"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(color(TEXT_MUTED))
+                                            .child(hair_label),
+                                    ),
+                            )
+                            .child(toggle_switch("qs-hair-trig-sw", hair_on).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    let st = this.config.active_settings_mut();
+                                    let next = if st.triggers.hair_trigger < 255 {
+                                        255
+                                    } else {
+                                        64
+                                    };
+                                    st.triggers.hair_trigger = next;
+                                    if !st.link_triggers {
+                                        st.right_trigger_tuning.hair_trigger = next;
+                                    }
+                                    this.commit_config(cx);
+                                }),
+                            )),
                     ),
             )
             .child(
@@ -2966,7 +3081,7 @@ impl DsMasterView {
             )
         };
         let lb_label_is_hex = custom_color_active && active_lb_hex != 0;
-        let mut lb_hex_el = div()
+        let lb_hex_el = div()
             .text_xs()
             .text_color(color(if lb_label_is_hex {
                 TEXT_SECONDARY
@@ -2974,9 +3089,6 @@ impl DsMasterView {
                 TEXT_MUTED
             }))
             .child(active_lb_label);
-        if lb_label_is_hex {
-            lb_hex_el = lb_hex_el.font_family(FONT_MONO);
-        }
 
         let qs_hue_bar = hue_slider_bar(
             self.picker_hsv.0,
@@ -3035,7 +3147,6 @@ impl DsMasterView {
         let lighting_card = div()
             .flex()
             .flex_col()
-            .justify_between()
             .flex_1()
             .min_w(px(312.0))
             .gap_3()
@@ -3206,7 +3317,7 @@ impl DsMasterView {
                     ),
             );
 
-        // Card 3: Controller status (balanced 3-section card matching neighboring cards)
+        // Card 3: Controller status
         let scan_label = if connected {
             format!("{:.0} Hz", s.polling_hz)
         } else {
@@ -3219,18 +3330,13 @@ impl DsMasterView {
         } else {
             "Waiting for HID".to_owned()
         };
-        let interval_is_mono = connected && s.polling_hz > 0.5;
-
-        let mut scan_val_el = div()
+        let scan_val_el = div()
             .text_size(px(24.0))
             .font_weight(FontWeight::NORMAL)
             .text_color(color(if connected { ACCENT } else { TEXT_MUTED }))
             .child(scan_label);
-        if connected {
-            scan_val_el = scan_val_el.font_family(FONT_MONO);
-        }
 
-        let mut interval_el = div()
+        let interval_el = div()
             .text_size(px(13.0))
             .text_color(color(if connected {
                 TEXT_SECONDARY
@@ -3238,9 +3344,6 @@ impl DsMasterView {
                 TEXT_MUTED
             }))
             .child(interval_label);
-        if interval_is_mono {
-            interval_el = interval_el.font_family(FONT_MONO);
-        }
 
         let active_emu = if connected {
             s.emulation
@@ -3279,16 +3382,13 @@ impl DsMasterView {
             "—".to_owned()
         };
 
-        let status_tile = |label: &'static str, value: String, value_col: u32, mono: bool| {
-            let mut val_el = div()
+        let status_tile = |label: &'static str, value: String, value_col: u32| {
+            let val_el = div()
                 .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color(value_col))
                 .whitespace_nowrap()
                 .child(value);
-            if mono {
-                val_el = val_el.font_family(FONT_MONO);
-            }
             div()
                 .flex_1()
                 .min_w(px(0.0))
@@ -3331,7 +3431,7 @@ impl DsMasterView {
             (0, "—".to_owned(), TEXT_MUTED)
         };
 
-        let mut batt_val_el = div()
+        let batt_val_el = div()
             .text_size(px(13.0))
             .text_color(color(if connected {
                 TEXT_SECONDARY
@@ -3339,29 +3439,10 @@ impl DsMasterView {
                 TEXT_MUTED
             }))
             .child(batt_label);
-        if connected {
-            batt_val_el = batt_val_el.font_family(FONT_MONO);
-        }
-
-        let pill_text = if let Some(sn) = snap {
-            let model = if sn.is_edge {
-                "DualSense Edge"
-            } else {
-                "DualSense"
-            };
-            let tr = match sn.transport {
-                Transport::Usb => "USB direct",
-                Transport::Bluetooth => "Bluetooth",
-            };
-            format!("{model} · {tr}")
-        } else {
-            "Connect DualSense over USB or BT".to_owned()
-        };
 
         let telemetry_card = div()
             .flex()
             .flex_col()
-            .justify_between()
             .flex_1()
             .min_w(px(312.0))
             .gap_3()
@@ -3372,17 +3453,12 @@ impl DsMasterView {
             .rounded(px(12.0))
             .child(
                 div()
+                    .flex_shrink_0()
+                    .min_h(px(24.0))
                     .flex()
-                    .flex_col()
+                    .items_center()
+                    .justify_between()
                     .gap_3()
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .min_h(px(24.0))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
                             .child(
                                 div()
                                     .text_base()
@@ -3486,7 +3562,6 @@ impl DsMasterView {
                                         "Emulation",
                                         emu_str.to_owned(),
                                         if connected { TEXT } else { TEXT_MUTED },
-                                        false,
                                     ))
                                     .child(status_tile(
                                         "Cloak",
@@ -3496,7 +3571,6 @@ impl DsMasterView {
                                             "Off".to_owned()
                                         },
                                         if cloak_on { SUCCESS } else { TEXT_MUTED },
-                                        false,
                                     )),
                             )
                             .child(
@@ -3507,23 +3581,25 @@ impl DsMasterView {
                                         "Audio",
                                         audio_str.to_owned(),
                                         if connected { TEXT } else { TEXT_MUTED },
-                                        false,
                                     ))
                                     .child(status_tile(
                                         "Session",
                                         session_str,
                                         if connected { TEXT } else { TEXT_MUTED },
-                                        connected,
                                     )),
                             ),
-                    ),
-            )
+                    )
             .child(
                 div()
                     .pt_3()
                     .border_t_1()
                     .border_color(color(BORDER))
-                    .child(status_inset_pill(pill_text, connected)),
+                    .child(meter_row_with_width(
+                        "Motors",
+                        56.0,
+                        s.rumble_large.max(s.rumble_small),
+                        WARN,
+                    )),
             );
 
         let header_row = div()
@@ -3907,42 +3983,56 @@ impl DsMasterView {
                 )),
         );
 
-        let mut l2_grid = div().flex().flex_wrap().gap_2();
-        for preset in TriggerPreset::ALL {
-            let active = profile.override_triggers && profile.left_trigger_preset == preset;
-            l2_grid = l2_grid.child(
-                pill_button(
-                    SharedString::from(format!("tp-l2-{}", preset.label())),
-                    preset.label(),
-                    active,
-                )
-                .tooltip(text_tooltip(trigger_preset_desc(preset)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let s = this.config.active_settings_mut();
-                    s.override_triggers = true;
-                    s.left_trigger_preset = preset;
-                    this.commit_config(cx);
-                })),
-            );
+        let mut l2_grid = div().w_full().flex().flex_col().gap_2();
+        for row_presets in TriggerPreset::ALL.chunks(5) {
+            let mut row = div().w_full().flex().gap_2();
+            for &preset in row_presets {
+                let active = profile.override_triggers && profile.left_trigger_preset == preset;
+                row = row.child(
+                    pill_button(
+                        SharedString::from(format!("tp-l2-{}", preset.label())),
+                        preset.label(),
+                        active,
+                    )
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .px_2()
+                    .tooltip(text_tooltip(trigger_preset_desc(preset)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let s = this.config.active_settings_mut();
+                        s.override_triggers = true;
+                        s.left_trigger_preset = preset;
+                        this.commit_config(cx);
+                    })),
+                );
+            }
+            l2_grid = l2_grid.child(row);
         }
 
-        let mut r2_grid = div().flex().flex_wrap().gap_2();
-        for preset in TriggerPreset::ALL {
-            let active = profile.override_triggers && profile.right_trigger_preset == preset;
-            r2_grid = r2_grid.child(
-                pill_button(
-                    SharedString::from(format!("tp-r2-{}", preset.label())),
-                    preset.label(),
-                    active,
-                )
-                .tooltip(text_tooltip(trigger_preset_desc(preset)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let s = this.config.active_settings_mut();
-                    s.override_triggers = true;
-                    s.right_trigger_preset = preset;
-                    this.commit_config(cx);
-                })),
-            );
+        let mut r2_grid = div().w_full().flex().flex_col().gap_2();
+        for row_presets in TriggerPreset::ALL.chunks(5) {
+            let mut row = div().w_full().flex().gap_2();
+            for &preset in row_presets {
+                let active = profile.override_triggers && profile.right_trigger_preset == preset;
+                row = row.child(
+                    pill_button(
+                        SharedString::from(format!("tp-r2-{}", preset.label())),
+                        preset.label(),
+                        active,
+                    )
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .px_2()
+                    .tooltip(text_tooltip(trigger_preset_desc(preset)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let s = this.config.active_settings_mut();
+                        s.override_triggers = true;
+                        s.right_trigger_preset = preset;
+                        this.commit_config(cx);
+                    })),
+                );
+            }
+            r2_grid = r2_grid.child(row);
         }
 
         let l2_desc = if profile.override_triggers {
@@ -4175,10 +4265,10 @@ impl DsMasterView {
                     div()
                         .text_size(px(13.0))
                         .text_color(color(TEXT_SECONDARY))
-                        .child("Link L2 & R2"),
+                        .child("Separate R2 & L2"),
                 )
                 .child(
-                    toggle_switch("tp-link-trig", profile.link_triggers).on_click(cx.listener(
+                    toggle_switch("tp-link-trig", !profile.link_triggers).on_click(cx.listener(
                         |this, _, _, cx| {
                             let s = this.config.active_settings_mut();
                             s.link_triggers = !s.link_triggers;
@@ -4735,7 +4825,6 @@ impl DsMasterView {
                                 .child(
                                     div()
                                         .text_xs()
-                                        .font_family(FONT_MONO)
                                         .text_color(color(TEXT_MUTED))
                                         .child(hex_text),
                                 ),
@@ -4818,7 +4907,6 @@ impl DsMasterView {
                         .w(px(14.0))
                         .flex_shrink_0()
                         .text_xs()
-                        .font_family(FONT_MONO)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(color(TEXT_MUTED))
                         .child(ch_label),
@@ -4852,7 +4940,6 @@ impl DsMasterView {
                         .justify_center()
                         .flex_shrink_0()
                         .text_xs()
-                        .font_family(FONT_MONO)
                         .text_color(color(TEXT))
                         .child(format!("{ch_val}")),
                 )
@@ -4884,7 +4971,7 @@ impl DsMasterView {
         );
 
         let lb_is_numeric = (custom_color_active || game_controlling_lb) && active_hex != 0;
-        let mut lb_readout_el = div()
+        let lb_readout_el = div()
             .text_size(px(13.0))
             .text_color(color(if lb_is_numeric { TEXT } else { TEXT_SECONDARY }))
             .child(if !profile.override_lightbar && !game_controlling_lb {
@@ -4899,9 +4986,6 @@ impl DsMasterView {
                     active_rgb[0], active_rgb[1], active_rgb[2]
                 )
             });
-        if lb_is_numeric {
-            lb_readout_el = lb_readout_el.font_family(FONT_MONO);
-        }
 
         let color_picker_well = div()
             .p_4()
@@ -4963,7 +5047,6 @@ impl DsMasterView {
                             .child(
                                 div()
                                     .text_xs()
-                                    .font_family(FONT_MONO)
                                     .text_color(color(TEXT_MUTED))
                                     .child(format!("Hue {:.0}°", hue.round())),
                             ),
@@ -5402,7 +5485,6 @@ impl DsMasterView {
                     .child(
                         div()
                             .text_xs()
-                            .font_family(FONT_MONO)
                             .text_color(color(if win_mic_locked {
                                 SUCCESS
                             } else if !has_act && dst == RemappableButton::None {
@@ -5882,7 +5964,6 @@ impl DsMasterView {
                                     .child(
                                         div()
                                             .text_xs()
-                                            .font_family(FONT_MONO)
                                             .text_color(color(TEXT_SECONDARY))
                                             .child(macro_summary),
                                     )
@@ -6031,7 +6112,6 @@ impl DsMasterView {
             .child(
                 div()
                     .text_xs()
-                    .font_family(FONT_MONO)
                     .text_color(color(TEXT_SECONDARY))
                     .child(format!(
                         "Gyro  P {:+.1} · Y {:+.1} · R {:+.1} °/s",
@@ -6041,7 +6121,6 @@ impl DsMasterView {
             .child(
                 div()
                     .text_xs()
-                    .font_family(FONT_MONO)
                     .text_color(color(TEXT_MUTED))
                     .child(format!(
                         "Accel X {:+.2} · Y {:+.2} · Z {:+.2} g",
@@ -6153,7 +6232,6 @@ impl DsMasterView {
                     .child(
                         div()
                             .text_xs()
-                            .font_family(FONT_MONO)
                             .text_color(color(if fs_on { TEXT_SECONDARY } else { TEXT_MUTED }))
                             .child(format!(
                                 "360° counts: {} px",
@@ -6503,18 +6581,18 @@ impl DsMasterView {
                 .flex()
                 .flex_wrap()
                 .gap_3()
-                .child(info_kv_tile("Controller Model", model_str, false))
-                .child(info_kv_tile("VID : PID", vid_pid_str, true))
-                .child(info_kv_tile("MAC Address", mac_str, true))
-                .child(info_kv_tile("Transport", transport_str, false))
-                .child(info_kv_tile("Firmware Version", fw_str, true))
-                .child(info_kv_tile("Firmware Build", fw_date_str, true))
-                .child(info_kv_tile("Hardware Version", hw_str, true))
-                .child(info_kv_tile("Battery", batt_str, true))
-                .child(info_kv_tile("Polling Rate", poll_str, true))
-                .child(info_kv_tile("Connection Time", conn_dur, true))
-                .child(info_kv_tile("Idle Time", idle_dur, true))
-                .child(info_kv_tile("Audio / Mic", audio_str, false)),
+                .child(info_kv_tile("Controller Model", model_str))
+                .child(info_kv_tile("VID : PID", vid_pid_str))
+                .child(info_kv_tile("MAC Address", mac_str))
+                .child(info_kv_tile("Transport", transport_str))
+                .child(info_kv_tile("Firmware Version", fw_str))
+                .child(info_kv_tile("Firmware Build", fw_date_str))
+                .child(info_kv_tile("Hardware Version", hw_str))
+                .child(info_kv_tile("Battery", batt_str))
+                .child(info_kv_tile("Polling Rate", poll_str))
+                .child(info_kv_tile("Connection Time", conn_dur))
+                .child(info_kv_tile("Idle Time", idle_dur))
+                .child(info_kv_tile("Audio / Mic", audio_str)),
         );
 
         let caps = [
@@ -6906,7 +6984,6 @@ impl DsMasterView {
                         .child(
                             div()
                                 .text_size(px(13.0))
-                                .font_family(FONT_MONO)
                                 .text_color(color(SUCCESS))
                                 .child(exe.clone()),
                         )
@@ -7372,7 +7449,6 @@ impl DsMasterView {
                         .flex()
                         .items_center()
                         .text_size(px(13.0))
-                        .font_family(FONT_MONO)
                         .text_color(color(if self.handles.is_empty() {
                             TEXT_MUTED
                         } else {
@@ -7412,7 +7488,6 @@ impl DsMasterView {
                     .border_1()
                     .border_color(color(BORDER))
                     .text_size(px(13.0))
-                    .font_family(FONT_MONO)
                     .text_color(color(TEXT_SECONDARY))
                     .child(cfg_path_str),
             )
@@ -7538,7 +7613,6 @@ impl DsMasterView {
                 .flex()
                 .items_center()
                 .text_size(px(13.0))
-                .font_family(FONT_MONO)
                 .text_color(color(TEXT_SECONDARY))
                 .child(format!("v{CURRENT_VERSION}")),
         );
@@ -7554,7 +7628,6 @@ impl DsMasterView {
                     .flex()
                     .items_center()
                     .text_size(px(13.0))
-                    .font_family(FONT_MONO)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(color(ACCENT))
                     .child(format!("→ v{}", rel.version)),
@@ -7853,7 +7926,6 @@ impl DsMasterView {
                                     .child(
                                         div()
                                             .text_xs()
-                                            .font_family(FONT_MONO)
                                             .text_color(color(TEXT_MUTED))
                                             .child(format!("{cur_popup_scale}%")),
                                     ),
@@ -8191,7 +8263,8 @@ impl Render for DsMasterView {
                 .child(scrollbar_overlay),
         );
 
-        div()
+        let mut root = div()
+            .relative()
             .flex()
             .flex_col()
             .size_full()
@@ -8229,7 +8302,142 @@ impl Render for DsMasterView {
                 }),
             )
             .child(titlebar)
-            .child(workspace_row)
+            .child(workspace_row);
+
+        if self.page == ActivePage::QuickSettings
+            && let Some(side) = self.open_trigger_dropdown
+        {
+            let slot = match side {
+                TriggerDropdown::Left => 0,
+                TriggerDropdown::Right => 1,
+            };
+            let anchor = self.trigger_dropdown_bounds.borrow()[slot];
+            let vp = window.viewport_size();
+            let menu_w = f32::from(anchor.size.width).max(232.0);
+            const MENU_EST_H: f32 = 196.0;
+            let anchor_x = f32::from(anchor.origin.x);
+            let anchor_y = f32::from(anchor.origin.y);
+            let anchor_h = f32::from(anchor.size.height);
+            let vp_w = f32::from(vp.width);
+            let vp_h = f32::from(vp.height);
+            let left = anchor_x.min((vp_w - menu_w - 12.0).max(8.0)).max(8.0);
+            let top = if anchor_y + anchor_h + 6.0 + MENU_EST_H <= vp_h - 8.0 {
+                anchor_y + anchor_h + 6.0
+            } else {
+                (anchor_y - MENU_EST_H - 6.0).max(8.0)
+            };
+
+            let profile = self.config.active_settings();
+            let current_preset = match side {
+                TriggerDropdown::Left => profile.left_trigger_preset,
+                TriggerDropdown::Right => profile.right_trigger_preset,
+            };
+            let override_on = profile.override_triggers;
+
+            let mut menu = div()
+                .id("qs-trig-dd-menu")
+                .occlude()
+                .absolute()
+                .left(px(left))
+                .top(px(top))
+                .w(px(menu_w))
+                .p_2()
+                .rounded(px(10.0))
+                .bg(color(RAIL_BG))
+                .border_1()
+                .border_color(color(BORDER_STRONG))
+                .shadow(overlay_shadow())
+                .flex()
+                .flex_col()
+                .gap_1();
+
+            for pair in TriggerPreset::ALL.chunks(2) {
+                let mut row = div().w_full().flex().gap_1();
+                for &preset in pair {
+                    let selected = current_preset == preset;
+                    let active = override_on && selected;
+                    row = row.child(
+                        div()
+                            .id(SharedString::from(format!(
+                                "qs-dd-{slot}-{}",
+                                preset.label()
+                            )))
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .h(px(30.0))
+                            .px_2()
+                            .rounded(px(6.0))
+                            .bg(color(if active {
+                                SURFACE_HOVER
+                            } else if selected {
+                                SURFACE_ALT
+                            } else {
+                                WELL_BG
+                            }))
+                            .border_1()
+                            .border_color(color(if active {
+                                ACCENT
+                            } else if selected {
+                                BORDER_STRONG
+                            } else {
+                                BORDER
+                            }))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(13.0))
+                            .font_weight(if active {
+                                FontWeight::MEDIUM
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(color(if active { TEXT } else { TEXT_SECONDARY }))
+                            .whitespace_nowrap()
+                            .cursor_pointer()
+                            .hover(move |st| {
+                                st.bg(color(SURFACE_HOVER))
+                                    .border_color(color(if active { ACCENT } else { BORDER_STRONG }))
+                                    .text_color(color(TEXT))
+                            })
+                            .tooltip(text_tooltip(trigger_preset_desc(preset)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let st = this.config.active_settings_mut();
+                                st.override_triggers = true;
+                                match side {
+                                    TriggerDropdown::Left => st.left_trigger_preset = preset,
+                                    TriggerDropdown::Right => st.right_trigger_preset = preset,
+                                }
+                                this.open_trigger_dropdown = None;
+                                this.commit_config(cx);
+                            }))
+                            .child(preset.label()),
+                    );
+                }
+                menu = menu.child(row);
+            }
+
+            root = root
+                .child(
+                    div()
+                        .id("qs-trig-dd-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.open_trigger_dropdown = None;
+                                cx.notify();
+                            }),
+                        )
+                        .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                            this.open_trigger_dropdown = None;
+                            cx.notify();
+                        })),
+                )
+                .child(menu);
+        }
+
+        root
     }
 }
 

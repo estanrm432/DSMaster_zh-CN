@@ -318,7 +318,7 @@ fn session_loop(
     let mut last_lightbar_controlled = initial_prof.override_lightbar;
     let mut last_override_triggers = initial_prof.override_triggers;
     let (mut last_rgb, mut last_preview_rgb) =
-        compute_lightbar_colors(&initial_prof, 0.0, 100, BatteryStatus::Unknown, 0, 0);
+        compute_lightbar_colors(&initial_prof, 0.0, 100, BatteryStatus::Unknown, 0, 0, 0);
     let mut game_rgb: Option<[u8; 3]> = None;
     let mut last_leds = initial_prof.player_leds;
     let mut game_leds: Option<u8> = None;
@@ -767,6 +767,7 @@ fn session_loop(
                             last_battery_pct,
                             last_battery_status,
                             last_max_trigger,
+                            rumble_large.max(rumble_small),
                             now.saturating_duration_since(last_activity).as_secs() as u32,
                         );
                         last_rgb = hw_rgb;
@@ -799,6 +800,7 @@ fn session_loop(
                             last_battery_pct,
                             last_battery_status,
                             last_max_trigger,
+                            rumble_large.max(rumble_small),
                             now.saturating_duration_since(last_activity).as_secs() as u32,
                         );
                         last_preview_rgb = preview_rgb;
@@ -1633,6 +1635,7 @@ pub fn compute_lightbar_colors(
     battery_pct: u8,
     battery_status: BatteryStatus,
     max_trigger: u8,
+    max_rumble: u8,
     idle_secs: u32,
 ) -> ([u8; 3], [u8; 3]) {
     let bright = prof.lightbar_brightness.clamp(0.0, 1.0);
@@ -1679,6 +1682,16 @@ pub fn compute_lightbar_colors(
                 ((b as f32) * boost).round().min(255.0) as u8,
             ]
         }
+        LightbarMode::RumbleReactive => {
+            let r = (max_rumble as f32 / 255.0).clamp(0.0, 1.0);
+            let boost = 0.18 + 0.82 * r;
+            let [red, green, blue] = prof.lightbar_rgb;
+            [
+                ((red as f32) * boost).round().min(255.0) as u8,
+                ((green as f32) * boost).round().min(255.0) as u8,
+                ((blue as f32) * boost).round().min(255.0) as u8,
+            ]
+        }
     };
 
     let idle_factor: f32 = if prof.idle_dim_secs > 0 && idle_secs >= prof.idle_dim_secs as u32 {
@@ -1722,6 +1735,7 @@ pub fn compute_animated_lightbar(
     battery_pct: u8,
     battery_status: BatteryStatus,
     max_trigger: u8,
+    max_rumble: u8,
     idle_secs: u32,
 ) -> [u8; 3] {
     compute_lightbar_colors(
@@ -1730,6 +1744,7 @@ pub fn compute_animated_lightbar(
         battery_pct,
         battery_status,
         max_trigger,
+        max_rumble,
         idle_secs,
     )
     .0
@@ -1753,56 +1768,66 @@ mod tests {
         };
         // Per-channel sRGB-to-linear gamma (~2.4) dims perceptually AND keeps hues saturated
         let (half_hw, half_preview) =
-            compute_lightbar_colors(&prof, 0.0, 80, BatteryStatus::Discharging, 0, 0);
+            compute_lightbar_colors(&prof, 0.0, 80, BatteryStatus::Discharging, 0, 0, 0);
         assert_eq!(half_hw, [5, 27, 1]);
         assert_eq!(half_preview, [50, 100, 25]);
 
         // Desaturated sRGB red (#EB3838) must suppress linear green/blue bleed so LED stays red, not pink
         prof.lightbar_rgb = [235, 56, 56];
         prof.lightbar_brightness = 1.0;
-        let crimson_hw = compute_animated_lightbar(&prof, 0.0, 80, BatteryStatus::Discharging, 0, 0);
+        let crimson_hw =
+            compute_animated_lightbar(&prof, 0.0, 80, BatteryStatus::Discharging, 0, 0, 0);
         assert_eq!(crimson_hw, [210, 7, 7]);
 
         // Pure primaries stay full scale at 100% brightness
         prof.lightbar_rgb = [255, 0, 0];
         assert_eq!(
-            compute_animated_lightbar(&prof, 0.0, 80, BatteryStatus::Discharging, 0, 0),
+            compute_animated_lightbar(&prof, 0.0, 80, BatteryStatus::Discharging, 0, 0, 0),
             [255, 0, 0]
         );
         prof.lightbar_rgb = [0, 255, 0];
         assert_eq!(
-            compute_animated_lightbar(&prof, 0.0, 80, BatteryStatus::Discharging, 0, 0),
+            compute_animated_lightbar(&prof, 0.0, 80, BatteryStatus::Discharging, 0, 0, 0),
             [0, 255, 0]
         );
 
         // Low non-zero brightness stays dimly lit instead of snapping to black
         prof.lightbar_rgb = [100, 200, 50];
         prof.lightbar_brightness = 0.05;
-        let dim = compute_animated_lightbar(&prof, 0.0, 80, BatteryStatus::Discharging, 0, 0);
+        let dim = compute_animated_lightbar(&prof, 0.0, 80, BatteryStatus::Discharging, 0, 0, 0);
         assert_eq!(dim, [0, 1, 0]);
         prof.lightbar_brightness = 0.0;
         assert_eq!(
-            compute_animated_lightbar(&prof, 0.0, 80, BatteryStatus::Discharging, 0, 0),
+            compute_animated_lightbar(&prof, 0.0, 80, BatteryStatus::Discharging, 0, 0, 0),
             [0, 0, 0]
         );
         // Idle dim scales hardware PWM further by 0.15
         prof.lightbar_brightness = 0.5;
         assert_eq!(
-            compute_animated_lightbar(&prof, 0.0, 80, BatteryStatus::Discharging, 0, 65),
+            compute_animated_lightbar(&prof, 0.0, 80, BatteryStatus::Discharging, 0, 0, 65),
             [1, 4, 0]
         );
         // Low battery alert overrides to pure pulsing red
-        let lb = compute_animated_lightbar(&prof, 0.25, 15, BatteryStatus::Discharging, 0, 0);
+        let lb = compute_animated_lightbar(&prof, 0.25, 15, BatteryStatus::Discharging, 0, 0, 0);
         assert!(lb[0] > 0 && lb[1] == 0 && lb[2] == 0);
         // Rainbow progresses hues
         prof.lightbar_mode = LightbarMode::Rainbow;
         prof.lightbar_brightness = 1.0;
-        let r0 = compute_animated_lightbar(&prof, 0.0, 80, BatteryStatus::Discharging, 0, 0);
-        let r1 = compute_animated_lightbar(&prof, 1.5, 80, BatteryStatus::Discharging, 0, 0);
+        let r0 = compute_animated_lightbar(&prof, 0.0, 80, BatteryStatus::Discharging, 0, 0, 0);
+        let r1 = compute_animated_lightbar(&prof, 1.5, 80, BatteryStatus::Discharging, 0, 0, 0);
         assert_ne!(r0, r1);
         // Battery indicator turns vivid green when >=75%
         prof.lightbar_mode = LightbarMode::BatteryIndicator;
-        let batt_hw = compute_animated_lightbar(&prof, 0.0, 90, BatteryStatus::Discharging, 0, 0);
+        let batt_hw =
+            compute_animated_lightbar(&prof, 0.0, 90, BatteryStatus::Discharging, 0, 0, 0);
         assert_eq!(batt_hw, [0, 187, 5]);
+        // Rumble reactive dims at rest and surges to full custom color at max rumble
+        prof.lightbar_mode = LightbarMode::RumbleReactive;
+        prof.lightbar_rgb = [0, 128, 255];
+        let idle_rumble =
+            compute_animated_lightbar(&prof, 0.0, 80, BatteryStatus::Discharging, 0, 0, 0);
+        let peak_rumble =
+            compute_animated_lightbar(&prof, 0.0, 80, BatteryStatus::Discharging, 0, 255, 0);
+        assert!(peak_rumble[2] > idle_rumble[2] && peak_rumble[2] == 255);
     }
 }
