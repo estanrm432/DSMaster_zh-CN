@@ -38,7 +38,7 @@ use self::theme::{
     WARN_BORDER, WARN_SURFACE, WELL_BG, ZONE_BLUE, ZONE_SECONDARY, color, color_alpha, hsv_to_rgb,
     overlay_shadow, rgb_to_hsv, rgb_to_u32,
 };
-use self::toast::{ToastPayload, show_toast_popup};
+use self::toast::{ToastKind, ToastPayload, show_toast_popup};
 use self::widgets::{
     SLIDER_SLOTS, danger_button, deadzone_showcase, drawer_nav_item, driver_status_pill,
     hue_slider_bar, icon_rail_item, info_kv_tile, meter_row,
@@ -260,6 +260,7 @@ enum HotkeyRecordTarget {
 }
 
 const CONNECT_NOTIFY_BATTERY_WAIT: Duration = Duration::from_secs(3);
+const LOW_BATTERY_AFTER_CONNECT_DELAY: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Clone, Copy)]
 struct KnownSessionInfo {
@@ -268,6 +269,7 @@ struct KnownSessionInfo {
     mac_address: [u8; 6],
     first_seen: Instant,
     connect_notified: bool,
+    connect_notified_at: Option<Instant>,
 }
 
 fn format_connected_notification_body(
@@ -628,6 +630,7 @@ impl DsMasterView {
                         mac_address: snap.mac_address,
                         first_seen: now,
                         connect_notified: true,
+                        connect_notified_at: None,
                     },
                 );
             }
@@ -650,7 +653,7 @@ impl DsMasterView {
         ToastPayload {
             is_edge: snap.map(|s| s.is_edge).unwrap_or(true),
             appearance: self.config.controller_appearance,
-            connected: true,
+            kind: ToastKind::Connected,
             transport: snap.map(|s| s.transport).unwrap_or(Transport::Bluetooth),
             battery_percent: snap
                 .filter(|s| s.battery_status != BatteryStatus::Unknown)
@@ -700,6 +703,7 @@ impl DsMasterView {
                 mac_address: snap.mac_address,
                 first_seen: now,
                 connect_notified: !notify_conn,
+                connect_notified_at: None,
             });
             if snap.mac_address != [0; 6] {
                 info.mac_address = snap.mac_address;
@@ -713,6 +717,7 @@ impl DsMasterView {
                 {
                     info.connect_notified = true;
                     if use_custom_popup {
+                        info.connect_notified_at = Some(now);
                         let batt_pct = if snap.battery_status == BatteryStatus::Unknown {
                             None
                         } else {
@@ -721,7 +726,7 @@ impl DsMasterView {
                         pending_popups.push(ToastPayload {
                             is_edge: snap.is_edge,
                             appearance,
-                            connected: true,
+                            kind: ToastKind::Connected,
                             transport: snap.transport,
                             battery_percent: batt_pct,
                             battery_status: snap.battery_status,
@@ -764,7 +769,7 @@ impl DsMasterView {
                     pending_popups.push(ToastPayload {
                         is_edge: info.is_edge,
                         appearance,
-                        connected: false,
+                        kind: ToastKind::Disconnected,
                         transport: info.transport,
                         battery_percent: None,
                         battery_status: BatteryStatus::Unknown,
@@ -788,10 +793,6 @@ impl DsMasterView {
             }
         }
 
-        for payload in pending_popups {
-            self.show_connection_popup(payload, cx);
-        }
-
         // Detect low battery transitions with 5% hysteresis.
         let threshold = self
             .config
@@ -807,9 +808,33 @@ impl DsMasterView {
             if recovered {
                 self.low_battery_notified.remove(&sid);
             } else if is_low && !self.low_battery_notified.contains(&sid) {
+                if use_custom_popup
+                    && self
+                        .known_sessions
+                        .get(&sid)
+                        .and_then(|info| info.connect_notified_at)
+                        .is_some_and(|t| {
+                            now.saturating_duration_since(t) < LOW_BATTERY_AFTER_CONNECT_DELAY
+                        })
+                {
+                    continue;
+                }
                 self.low_battery_notified.insert(sid);
                 if notify_low {
-                    if let Some(tray) = &self.tray {
+                    if use_custom_popup {
+                        pending_popups.push(ToastPayload {
+                            is_edge: snap.is_edge,
+                            appearance,
+                            kind: ToastKind::LowBattery,
+                            transport: snap.transport,
+                            battery_percent: Some(snap.battery_percent),
+                            battery_status: snap.battery_status,
+                            led_rgb: [239, 68, 68],
+                            play_sound,
+                            sound_volume_percent,
+                            scale_percent,
+                        });
+                    } else if let Some(tray) = &self.tray {
                         let model = if snap.is_edge {
                             "DualSense Edge"
                         } else {
@@ -823,6 +848,10 @@ impl DsMasterView {
                     }
                 }
             }
+        }
+
+        for payload in pending_popups {
+            self.show_connection_popup(payload, cx);
         }
     }
 
@@ -4107,7 +4136,7 @@ impl DsMasterView {
                                   cx: &mut Context<Self>|
          -> Div {
             let side_tag = if is_left { "L2" } else { "R2" };
-            let mut mode_pills = div().flex().flex_wrap().gap_1();
+            let mut mode_pills = div().flex().flex_wrap().gap_2();
             for mode in CustomTriggerMode::ALL {
                 let active = cfg.mode == mode;
                 mode_pills = mode_pills.child(
@@ -4144,19 +4173,16 @@ impl DsMasterView {
                 )
             };
             div()
-                .p_3()
-                .rounded(px(8.0))
-                .bg(color(WELL_BG))
-                .border_1()
-                .border_color(color(BORDER))
                 .flex()
                 .flex_col()
                 .gap_2()
+                .pt_3()
+                .border_t_1()
+                .border_color(color(BORDER))
                 .child(
                     div()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(color(ACCENT))
+                        .text_sm()
+                        .text_color(color(TEXT_SECONDARY))
                         .child(format!("{side_tag} custom parameters")),
                 )
                 .child(mode_pills)

@@ -154,11 +154,18 @@ pub fn play_notify_sound(volume_percent: u8) {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastKind {
+    Connected,
+    Disconnected,
+    LowBattery,
+}
+
 #[derive(Debug, Clone)]
 pub struct ToastPayload {
     pub is_edge: bool,
     pub appearance: ControllerAppearance,
-    pub connected: bool,
+    pub kind: ToastKind,
     #[allow(dead_code)]
     pub transport: Transport,
     pub battery_percent: Option<u8>,
@@ -249,45 +256,46 @@ fn build_banner_svg(payload: &ToastPayload) -> String {
         "DualSense"
     };
 
-    let (text_block, battery_block) = if payload.connected {
-        let title = format!("{model_name} Connected");
-        let charging = matches!(payload.battery_status, BatteryStatus::Charging);
-        let pct = payload.battery_percent.unwrap_or(0).min(100);
-        let fill_color = if charging {
-            "#34d399"
-        } else if pct > 40 {
-            "#e2e8f0"
-        } else if pct > 20 {
-            "#fbbf24"
-        } else {
-            "#f87171"
-        };
-        let fill_w = (pct as f32 / 100.0 * 24.0).clamp(0.0, 24.0);
-        let pct_label = match payload.battery_status {
-            BatteryStatus::Charging => format!("{pct}%"),
-            BatteryStatus::Full => "100%".to_owned(),
-            BatteryStatus::Discharging if payload.battery_percent.is_some() => format!("{pct}%"),
-            _ => String::new(),
-        };
-        let bolt = if charging {
-            r##"<path d="M 392,32 L 388,38 L 391.5,38 L 390,43 L 394.5,37 L 391,37 Z" fill="#34d399" />"##
-        } else {
-            ""
-        };
-        let pct_svg = if pct_label.is_empty() {
-            String::new()
-        } else {
-            format!(
-                r##"<text x="391" y="62" text-anchor="middle" font-family="DM Sans" font-weight="500" font-size="11.5" fill="#c8d0dc">{pct_label}</text>"##
-            )
-        };
-        let text_svg = format!(
-            r##"
+    let (pill_stroke, pill_stroke_opacity, text_block, battery_block) = match payload.kind {
+        ToastKind::Connected => {
+            let title = format!("{model_name} Connected");
+            let charging = matches!(payload.battery_status, BatteryStatus::Charging);
+            let pct = payload.battery_percent.unwrap_or(0).min(100);
+            let fill_color = if charging {
+                "#34d399"
+            } else if pct > 40 {
+                "#e2e8f0"
+            } else if pct > 20 {
+                "#fbbf24"
+            } else {
+                "#f87171"
+            };
+            let fill_w = (pct as f32 / 100.0 * 24.0).clamp(0.0, 24.0);
+            let pct_label = match payload.battery_status {
+                BatteryStatus::Charging => format!("{pct}%"),
+                BatteryStatus::Full => "100%".to_owned(),
+                BatteryStatus::Discharging if payload.battery_percent.is_some() => format!("{pct}%"),
+                _ => String::new(),
+            };
+            let bolt = if charging {
+                r##"<path d="M 392,32 L 388,38 L 391.5,38 L 390,43 L 394.5,37 L 391,37 Z" fill="#34d399" />"##
+            } else {
+                ""
+            };
+            let pct_svg = if pct_label.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    r##"<text x="391" y="62" text-anchor="middle" font-family="DM Sans" font-weight="500" font-size="11.5" fill="#c8d0dc">{pct_label}</text>"##
+                )
+            };
+            let text_svg = format!(
+                r##"
             <text x="118" y="54" font-family="DM Sans" font-weight="600" font-size="17" fill="#f1f5f9">{title}</text>
             "##
-        );
-        let batt_svg = format!(
-            r##"
+            );
+            let batt_svg = format!(
+                r##"
             <g>
               <line x1="358" y1="26" x2="358" y2="70" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.2" />
               <rect x="375" y="31" width="30" height="15" rx="3.5" fill="#0b0d11" stroke="#b8c0ce" stroke-opacity="0.85" stroke-width="1.4" />
@@ -297,16 +305,52 @@ fn build_banner_svg(payload: &ToastPayload) -> String {
               {pct_svg}
             </g>
             "##
-        );
-        (text_svg, batt_svg)
-    } else {
-        let title = format!("{model_name} Disconnected");
-        let text_svg = format!(
-            r##"
+            );
+            ("#ffffff", "0.12", text_svg, batt_svg)
+        }
+        ToastKind::Disconnected => {
+            let title = format!("{model_name} Disconnected");
+            let text_svg = format!(
+                r##"
             <text x="118" y="54" font-family="DM Sans" font-weight="600" font-size="17" fill="#f1f5f9">{title}</text>
             "##
-        );
-        (text_svg, String::new())
+            );
+            ("#ffffff", "0.12", text_svg, String::new())
+        }
+        ToastKind::LowBattery => {
+            let title = format!("{model_name} Low Battery");
+            let pct = payload.battery_percent.unwrap_or(0).min(100);
+            let fill_w = if pct == 0 {
+                0.0
+            } else {
+                (pct as f32 / 100.0 * 24.0).clamp(2.5, 24.0)
+            };
+            let pct_svg = if payload.battery_percent.is_some() {
+                format!(
+                    r##"<text x="391" y="62" text-anchor="middle" font-family="DM Sans" font-weight="600" font-size="11.5" fill="#f87171">{pct}%</text>"##
+                )
+            } else {
+                String::new()
+            };
+            let text_svg = format!(
+                r##"
+            <text x="118" y="43" font-family="DM Sans" font-weight="600" font-size="16" fill="#f1f5f9">{title}</text>
+            <text x="118" y="63" font-family="DM Sans" font-weight="500" font-size="12.5" fill="#fca5a5">Connect USB to charge</text>
+            "##
+            );
+            let batt_svg = format!(
+                r##"
+            <g>
+              <line x1="358" y1="26" x2="358" y2="70" stroke="#f87171" stroke-opacity="0.28" stroke-width="1.2" />
+              <rect x="375" y="31" width="30" height="15" rx="3.5" fill="#0b0d11" stroke="#f87171" stroke-opacity="0.9" stroke-width="1.4" />
+              <rect x="378" y="34" width="{fill_w:.1}" height="9" rx="1.5" fill="#f87171" />
+              <rect x="406" y="35.5" width="2.8" height="6" rx="1.2" fill="#f87171" fill-opacity="0.9" />
+              {pct_svg}
+            </g>
+            "##
+            );
+            ("#f87171", "0.42", text_svg, batt_svg)
+        }
     };
 
     format!(
@@ -320,7 +364,7 @@ fn build_banner_svg(payload: &ToastPayload) -> String {
       <feDropShadow dx="0" dy="3" stdDeviation="5" flood-color="#000000" flood-opacity="0.45" />
     </filter>
   </defs>
-  <rect x="10" y="10" width="422" height="76" rx="14" fill="url(#pill-bg)" stroke="#ffffff" stroke-opacity="0.12" stroke-width="1" filter="url(#pill-shadow)" />
+  <rect x="10" y="10" width="422" height="76" rx="14" fill="url(#pill-bg)" stroke="{pill_stroke}" stroke-opacity="{pill_stroke_opacity}" stroke-width="1" filter="url(#pill-shadow)" />
   {text_block}
   {battery_block}
 </svg>"##
@@ -344,10 +388,10 @@ pub fn render_toast_pixmap(payload: &ToastPayload, scale: f32) -> Option<tiny_sk
     resvg::render(&banner_tree, banner_tf, &mut pixmap.as_mut());
 
     // 2. Render the controller SVG cleanly inside the left side of the pill.
-    let led_for_svg = if payload.connected {
-        Some(payload.led_rgb)
-    } else {
-        None
+    let led_for_svg = match payload.kind {
+        ToastKind::Connected => Some(payload.led_rgb),
+        ToastKind::Disconnected => None,
+        ToastKind::LowBattery => Some([239, 68, 68]),
     };
     let template = select_svg_template(payload.appearance, payload.is_edge);
     let tinted = tint_controller_svg(template, led_for_svg);
@@ -650,19 +694,24 @@ mod tests {
 
     #[test]
     fn renders_connected_and_disconnected_toast_pixmaps() {
-        for connected in [true, false] {
+        for kind in [
+            ToastKind::Connected,
+            ToastKind::Disconnected,
+            ToastKind::LowBattery,
+        ] {
             for appearance in ControllerAppearance::ALL {
+                let (battery_percent, battery_status) = match kind {
+                    ToastKind::Connected => (Some(80), BatteryStatus::Discharging),
+                    ToastKind::Disconnected => (None, BatteryStatus::Unknown),
+                    ToastKind::LowBattery => (Some(15), BatteryStatus::Discharging),
+                };
                 let payload = ToastPayload {
                     is_edge: true,
                     appearance,
-                    connected,
+                    kind,
                     transport: Transport::Bluetooth,
-                    battery_percent: if connected { Some(80) } else { None },
-                    battery_status: if connected {
-                        BatteryStatus::Discharging
-                    } else {
-                        BatteryStatus::Unknown
-                    },
+                    battery_percent,
+                    battery_status,
                     led_rgb: [31, 92, 255],
                     play_sound: false,
                     sound_volume_percent: 100,
@@ -676,6 +725,45 @@ mod tests {
                 assert_eq!(top_right_alpha, 0);
             }
         }
+    }
+
+    #[test]
+    fn low_battery_banner_svg_contains_warning_text_and_accent() {
+        let edge_payload = ToastPayload {
+            is_edge: true,
+            appearance: ControllerAppearance::AutoWhite,
+            kind: ToastKind::LowBattery,
+            transport: Transport::Bluetooth,
+            battery_percent: Some(15),
+            battery_status: BatteryStatus::Discharging,
+            led_rgb: [239, 68, 68],
+            play_sound: false,
+            sound_volume_percent: 100,
+            scale_percent: 100,
+        };
+        let edge_svg = build_banner_svg(&edge_payload);
+        assert!(edge_svg.contains("DualSense Edge Low Battery"));
+        assert!(edge_svg.contains("Connect USB to charge"));
+        assert!(edge_svg.contains("15%"));
+        assert!(edge_svg.contains("#f87171"));
+
+        let std_payload = ToastPayload {
+            is_edge: false,
+            appearance: ControllerAppearance::AutoWhite,
+            kind: ToastKind::LowBattery,
+            transport: Transport::Bluetooth,
+            battery_percent: Some(10),
+            battery_status: BatteryStatus::Discharging,
+            led_rgb: [239, 68, 68],
+            play_sound: false,
+            sound_volume_percent: 100,
+            scale_percent: 100,
+        };
+        let std_svg = build_banner_svg(&std_payload);
+        assert!(std_svg.contains("DualSense Low Battery"));
+        assert!(std_svg.contains("Connect USB to charge"));
+        assert!(std_svg.contains("10%"));
+        assert!(std_svg.contains("#f87171"));
     }
 
     #[test]
