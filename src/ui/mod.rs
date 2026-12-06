@@ -1,7 +1,7 @@
 mod controller_view;
 mod dualsense_paths;
-mod fluent_sidebar;
 mod icons;
+mod sidebar;
 pub mod theme;
 mod toast;
 mod widgets;
@@ -28,25 +28,23 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use self::controller_view::{ControllerPreviewState, HighlightZone, virtual_dualsense};
 use self::icons::{
-    bolt_icon, check_icon, gamepad_icon, gyro_icon, info_icon, layers_icon, link_icon, plus_icon,
-    settings_icon, sidebar_toggle_icon, sliders_icon, speaker_icon, stick_icon, sun_icon,
-    swap_icon, trash_icon, trigger_icon, win_close_icon, win_max_icon, win_min_icon,
+    check_icon, gamepad_icon, link_icon, plus_icon, swap_icon, trash_icon, win_close_icon,
+    win_max_icon, win_min_icon,
 };
 use self::theme::{
     ACCENT, ACCENT_FG, ACCENT_SOLID, ACCENT_SOLID_HOVER, BORDER, BORDER_STRONG, CANVAS_BG,
-    CLOSE_HOVER, DANGER, DANGER_BORDER, DANGER_SURFACE, DRAWER_BG, FONT_SANS, RAIL_BG,
-    SUCCESS, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED, TEXT_SECONDARY, WARN,
-    WARN_BORDER, WARN_SURFACE, WELL_BG, ZONE_BLUE, ZONE_SECONDARY, color, color_alpha, hsv_to_rgb,
-    overlay_shadow, rgb_to_hsv, rgb_to_u32,
+    CLOSE_HOVER, DANGER, DANGER_BORDER, DANGER_SURFACE, FONT_SANS, RAIL_BG, SUCCESS, SURFACE,
+    SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED, TEXT_SECONDARY, WARN, WARN_BORDER, WARN_SURFACE,
+    WELL_BG, ZONE_BLUE, ZONE_SECONDARY, color, color_alpha, hsv_to_rgb, overlay_shadow, rgb_to_hsv,
+    rgb_to_u32,
 };
 use self::toast::{ToastKind, ToastPayload, show_toast_popup};
 use self::widgets::{
-    SLIDER_SLOTS, danger_button, deadzone_showcase, drawer_nav_item, driver_status_pill,
-    hue_slider_bar, icon_rail_item, info_kv_tile, meter_row,
-    meter_row_with_width, pill_button, primary_cta_button, response_curve_chart, rgb_channel_bar,
-    section_card, section_card_with_action, segmented_button, setting_row, slider_bar,
-    status_info_pill, status_inset_pill, subtle_button, sv_color_pad, text_tooltip, toggle_switch,
-    trigger_travel_gauge,
+    SLIDER_SLOTS, danger_button, deadzone_showcase, driver_status_pill, hue_slider_bar,
+    info_kv_tile, meter_row, meter_row_with_width, pill_button, primary_cta_button,
+    response_curve_chart, rgb_channel_bar, section_card, section_card_with_action,
+    segmented_button, setting_row, slider_bar, status_info_pill, status_inset_pill, subtle_button,
+    sv_color_pad, text_tooltip, toggle_switch, trigger_travel_gauge,
 };
 use crate::cloak::HidHideManager;
 use crate::drivers::{DriverInstallJob, DriverInstallPhase, DriverKind};
@@ -60,8 +58,8 @@ use crate::engine::profile::{
     RemappableButton, ResponseCurve, StickTuning, TriggerPreset, format_key_combo,
 };
 use crate::engine::profiles_store::{
-    AppConfig, ControllerAppearance, NamedProfile, SidebarStyle, config_path, load_config,
-    open_config_dir, save_config,
+    AppConfig, ControllerAppearance, NamedProfile, config_path, load_config, open_config_dir,
+    save_config,
 };
 use crate::engine::session::is_low_battery_alert;
 use crate::engine::{Engine, SeqLock, TelemetrySnapshot};
@@ -317,7 +315,6 @@ pub struct DsMasterView {
     update_status_text: Option<String>,
     config: AppConfig,
     page: ActivePage,
-    drawer_open: bool,
     show_raw_sticks: bool,
     selected_remap_src: Option<RemappableButton>,
     recording_hotkey: Option<HotkeyRecordTarget>,
@@ -397,7 +394,6 @@ impl DsMasterView {
             update_status_text: None,
             config,
             page: ActivePage::QuickSettings,
-            drawer_open: true,
             show_raw_sticks: false,
             selected_remap_src: None,
             recording_hotkey: None,
@@ -1904,418 +1900,6 @@ impl DsMasterView {
         )
     }
 
-    /// Far-left 72px Icon Rail (`#101214`, quiet neutral selection, icons match text role)
-    fn render_icon_rail(&self, cx: &mut Context<Self>) -> Div {
-        let on_ctrl = self.page.is_controller_section();
-        let on_prof = self.page == ActivePage::Profiles;
-        let on_set = self.page == ActivePage::Settings;
-
-        div()
-            .w(px(78.0))
-            .flex_shrink_0()
-            .h_full()
-            .bg(color(RAIL_BG))
-            .border_r_1()
-            .border_color(color(BORDER))
-            .py_4()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        icon_rail_item(
-                            "rail-controller",
-                            gamepad_icon(20.0, if on_ctrl { TEXT } else { TEXT_MUTED }),
-                            "Controller",
-                            on_ctrl,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if !this.page.is_controller_section() {
-                                this.page = ActivePage::QuickSettings;
-                            }
-                            this.drawer_open = true;
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        icon_rail_item(
-                            "rail-profiles",
-                            layers_icon(20.0, if on_prof { TEXT } else { TEXT_MUTED }),
-                            "Profiles",
-                            on_prof,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.page = ActivePage::Profiles;
-                            cx.notify();
-                        })),
-                    )
-                    .child({
-                        let mut item = div().relative().child(
-                            icon_rail_item(
-                                "rail-settings",
-                                settings_icon(20.0, if on_set { TEXT } else { TEXT_MUTED }),
-                                "Settings",
-                                on_set,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.page = ActivePage::Settings;
-                                cx.notify();
-                            })),
-                        );
-                        if self.available_update.is_some() {
-                            item = item.child(
-                                div()
-                                    .absolute()
-                                    .top(px(8.0))
-                                    .right(px(10.0))
-                                    .size(px(7.0))
-                                    .rounded_full()
-                                    .bg(color(ACCENT)),
-                            );
-                        }
-                        item
-                    }),
-            )
-    }
-
-    /// Secondary 264px Configuration Drawer (`#1C1F23`, 24px/8px group rhythm, quiet text meta)
-    fn render_config_drawer(&self, cx: &mut Context<Self>) -> Div {
-        let snap = self.selected_snapshot().copied();
-        let count = self.handles.len();
-        let connected = snap.is_some();
-
-        let model_label = match snap {
-            Some(s) if s.is_edge => "DualSense Edge",
-            Some(_) => "DualSense",
-            None => "No controller",
-        };
-        let transport_label = match snap {
-            Some(s) => match s.transport {
-                Transport::Usb => "USB",
-                Transport::Bluetooth => "BT",
-            },
-            None => "Offline",
-        };
-        let is_charging = snap.is_some_and(|s| s.battery_status == BatteryStatus::Charging);
-        let device_sub = match snap {
-            Some(s) => {
-                let emu_lbl = match s.emulation {
-                    EmulationMode::None => "Passthrough",
-                    EmulationMode::Xbox360 => "Xbox 360",
-                    EmulationMode::DualShock4 => "DualShock 4",
-                    EmulationMode::DualSense => "DualSense",
-                };
-                format!("{}% battery · {emu_lbl}", s.battery_percent)
-            }
-            None => "Connect over USB or Bluetooth".to_owned(),
-        };
-
-        let mut device_sub_el = div()
-            .flex()
-            .items_center()
-            .gap(px(4.0))
-            .text_xs()
-            .text_color(color(if connected {
-                TEXT_SECONDARY
-            } else {
-                TEXT_MUTED
-            }))
-            .whitespace_nowrap();
-        if is_charging {
-            device_sub_el = device_sub_el.child(bolt_icon(12.0, SUCCESS));
-        }
-        device_sub_el = device_sub_el.child(device_sub);
-
-        // Clean text-only Device card (no redundant controller icon)
-        let mut device_card = div()
-            .w_full()
-            .p_3()
-            .rounded(px(12.0))
-            .bg(color(SURFACE))
-            .border_1()
-            .border_color(color(BORDER_STRONG))
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(color(TEXT_MUTED))
-                                    .child(if count > 1 {
-                                        format!("Devices ({count})")
-                                    } else {
-                                        "Device".to_owned()
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(color(TEXT_MUTED))
-                                    .child(transport_label),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(15.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(color(TEXT))
-                            .whitespace_nowrap()
-                            .child(model_label),
-                    )
-                    .child(device_sub_el),
-            );
-
-        if count > 1 {
-            let mut switcher = div().flex().flex_wrap().gap_2();
-            for idx in 0..count {
-                let active = idx == self.selected_idx;
-                switcher = switcher.child(
-                    pill_button(
-                        SharedString::from(format!("dev-slot-{idx}")),
-                        format!("Pad {}", idx + 1),
-                        active,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected_idx = idx;
-                        cx.notify();
-                    })),
-                );
-            }
-            device_card = device_card.child(switcher);
-        }
-
-        // Icons follow text role color (bright primary when active, muted when resting)
-        let nav_icon_col = |p: ActivePage| {
-            if self.page == p {
-                TEXT
-            } else {
-                TEXT_MUTED
-            }
-        };
-
-        div()
-            .w(px(264.0))
-            .flex_shrink_0()
-            .h_full()
-            .bg(color(DRAWER_BG))
-            .border_r_1()
-            .border_color(color(BORDER))
-            .p_4()
-            .flex()
-            .flex_col()
-            .justify_between()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    // Drawer title + collapse button
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .mb_4()
-                            .child(
-                                div()
-                                    .text_base()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(color(TEXT))
-                                    .child("DualSense Hub"),
-                            )
-                            .child(
-                                div()
-                                    .id("drawer-collapse")
-                                    .size(px(28.0))
-                                    .rounded(px(6.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(color(SURFACE_ALT)))
-                                    .tooltip(text_tooltip("Collapse sidebar"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.drawer_open = false;
-                                        cx.notify();
-                                    }))
-                                    .child(sidebar_toggle_icon(16.0, TEXT_MUTED)),
-                            ),
-                    )
-                    // Device card
-                    .child(device_card)
-                    // Controller navigation group (Profiles & Settings live exclusively on the left rail)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .pt_6()
-                            .child(
-                                div()
-                                    .px_3()
-                                    .pb_2()
-                                    .text_xs()
-                                    .font_weight(FontWeight::NORMAL)
-                                    .text_color(color(TEXT_MUTED))
-                                    .child("Controller"),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .child(
-                                        drawer_nav_item(
-                                            "nav-quick",
-                                            sliders_icon(
-                                                16.0,
-                                                nav_icon_col(ActivePage::QuickSettings),
-                                            ),
-                                            "Overview",
-                                            self.page == ActivePage::QuickSettings,
-                                        )
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.page = ActivePage::QuickSettings;
-                                            cx.notify();
-                                        })),
-                                    )
-                                    .child(
-                                        drawer_nav_item(
-                                            "nav-sticks",
-                                            stick_icon(16.0, nav_icon_col(ActivePage::Sticks)),
-                                            "Sticks & curves",
-                                            self.page == ActivePage::Sticks,
-                                        )
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.page = ActivePage::Sticks;
-                                            cx.notify();
-                                        })),
-                                    )
-                                    .child(
-                                        drawer_nav_item(
-                                            "nav-triggers",
-                                            trigger_icon(16.0, nav_icon_col(ActivePage::Triggers)),
-                                            "Triggers & haptics",
-                                            self.page == ActivePage::Triggers,
-                                        )
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.page = ActivePage::Triggers;
-                                            cx.notify();
-                                        })),
-                                    )
-                                    .child(
-                                        drawer_nav_item(
-                                            "nav-audio",
-                                            speaker_icon(16.0, nav_icon_col(ActivePage::Audio)),
-                                            "Audio & mic",
-                                            self.page == ActivePage::Audio,
-                                        )
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.page = ActivePage::Audio;
-                                            cx.notify();
-                                        })),
-                                    )
-                                    .child(
-                                        drawer_nav_item(
-                                            "nav-lighting",
-                                            sun_icon(16.0, nav_icon_col(ActivePage::Lighting)),
-                                            "Lighting & LEDs",
-                                            self.page == ActivePage::Lighting,
-                                        )
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.page = ActivePage::Lighting;
-                                            cx.notify();
-                                        })),
-                                    )
-                                    .child(
-                                        drawer_nav_item(
-                                            "nav-motion",
-                                            gyro_icon(16.0, nav_icon_col(ActivePage::MotionRemap)),
-                                            "Motion & remap",
-                                            self.page == ActivePage::MotionRemap,
-                                        )
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.page = ActivePage::MotionRemap;
-                                            cx.notify();
-                                        })),
-                                    )
-                                    .child(
-                                        drawer_nav_item(
-                                            "nav-devinfo",
-                                            info_icon(16.0, nav_icon_col(ActivePage::DeviceInfo)),
-                                            "Device info",
-                                            self.page == ActivePage::DeviceInfo,
-                                        )
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.page = ActivePage::DeviceInfo;
-                                            cx.notify();
-                                        })),
-                                    ),
-                            ),
-                    ),
-            )
-            // Drawer footer
-            .child(
-                div()
-                    .pt_3()
-                    .border_t_1()
-                    .border_color(color(BORDER))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px_1()
-                    .child({
-                        let mut ver_row = div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(color(TEXT_MUTED))
-                                    .child(concat!("DSMaster v", env!("CARGO_PKG_VERSION"))),
-                            );
-                        if let Some(rel) = self.available_update.as_ref() {
-                            ver_row = ver_row.child(
-                                div()
-                                    .id("drawer-update-pill")
-                                    .px(px(6.0))
-                                    .py(px(1.0))
-                                    .rounded(px(4.0))
-                                    .bg(color(SURFACE_ALT))
-                                    .border_1()
-                                    .border_color(color(BORDER_STRONG))
-                                    .text_size(px(11.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(color(ACCENT))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(color(SURFACE_HOVER)))
-                                    .child(format!("v{} ready", rel.version))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.page = ActivePage::Settings;
-                                        cx.notify();
-                                    })),
-                            );
-                        }
-                        ver_row
-                    }),
-            )
-    }
-
     /// Top profile & emulation bar (flat surface, quiet segmented tray, single primary CTA)
     fn render_top_profile_bar(&self, cx: &mut Context<Self>) -> Div {
         let profile = self.config.active_settings();
@@ -2332,31 +1916,6 @@ impl DsMasterView {
             .unwrap_or(self.config.cloak_physical);
 
         let mut left_group = div().flex().items_center().gap_3().min_w(px(0.0));
-        if self.config.sidebar_style == SidebarStyle::Classic
-            && !self.drawer_open
-            && self.page.is_controller_section()
-        {
-            left_group = left_group.child(
-                div()
-                    .id("drawer-expand")
-                    .size(px(32.0))
-                    .rounded(px(8.0))
-                    .bg(color(SURFACE_ALT))
-                    .border_1()
-                    .border_color(color(BORDER))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(color(SURFACE_HOVER)))
-                    .tooltip(text_tooltip("Show sidebar"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.drawer_open = true;
-                        cx.notify();
-                    }))
-                    .child(sidebar_toggle_icon(16.0, TEXT)),
-            );
-        }
 
         let subtitle_text = if let Some(exe) = linked_exe {
             format!("Auto: {exe}")
@@ -7242,45 +6801,6 @@ impl DsMasterView {
                     .flex_col()
                     .gap_2()
                     .child(setting_row(
-                        "Sidebar layout",
-                        "Switch between the Fluent 2 sidebar and the classic dual-rail layout",
-                        div()
-                            .p(px(3.0))
-                            .rounded(px(8.0))
-                            .bg(color(WELL_BG))
-                            .border_1()
-                            .border_color(color(BORDER))
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                segmented_button(
-                                    "set-sidebar-fluent",
-                                    "Fluent",
-                                    self.config.sidebar_style == SidebarStyle::Fluent,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if this.config.sidebar_style != SidebarStyle::Fluent {
-                                        this.config.sidebar_style = SidebarStyle::Fluent;
-                                        this.commit_config(cx);
-                                    }
-                                })),
-                            )
-                            .child(
-                                segmented_button(
-                                    "set-sidebar-classic",
-                                    "Classic",
-                                    self.config.sidebar_style == SidebarStyle::Classic,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if this.config.sidebar_style != SidebarStyle::Classic {
-                                        this.config.sidebar_style = SidebarStyle::Classic;
-                                        this.commit_config(cx);
-                                    }
-                                })),
-                            ),
-                    ))
-                    .child(setting_row(
                         "Work in background",
                         "Keep running in the system tray when closing the window",
                         toggle_switch("set-bg-sw", bg_on).on_click(cx.listener(
@@ -8306,26 +7826,14 @@ impl Render for DsMasterView {
                 .size_full(),
             );
 
-        let mut workspace_row = div()
+        let workspace_row = div()
             .flex()
             .flex_row()
             .flex_1()
             .min_h(px(0.0))
-            .w_full();
-
-        match self.config.sidebar_style {
-            SidebarStyle::Fluent => {
-                workspace_row = workspace_row.child(self.render_fluent_sidebar(cx));
-            }
-            SidebarStyle::Classic => {
-                workspace_row = workspace_row.child(self.render_icon_rail(cx));
-                if self.drawer_open && self.page.is_controller_section() {
-                    workspace_row = workspace_row.child(self.render_config_drawer(cx));
-                }
-            }
-        }
-
-        workspace_row = workspace_row.child(
+            .w_full()
+            .child(self.render_sidebar(cx))
+            .child(
             div()
                 .relative()
                 .flex()

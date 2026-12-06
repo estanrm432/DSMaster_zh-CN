@@ -13,9 +13,8 @@ use super::{ActivePage, DsMasterView};
 use crate::emu::EmulationMode;
 use crate::protocol::{BatteryStatus, Transport};
 
-/// Fluent Design System 2 `NavigationViewItem` row styled with DSMaster's cool-graphite
-/// and PlayStation Cobalt palette.
-fn fluent_nav_item(
+/// Left sidebar navigation row styled with DSMaster's graphite and PlayStation Cobalt palette.
+fn sidebar_nav_item(
     id: impl Into<SharedString>,
     icon: Div,
     label: impl Into<SharedString>,
@@ -106,9 +105,9 @@ fn fluent_nav_item(
 }
 
 impl DsMasterView {
-    /// Unified Fluent Design System 2 left sidebar (three layered floating cards on `RAIL_BG`,
-    /// PlayStation Cobalt selection indicator pill, and DSMaster's cool-graphite surface ladder).
-    pub(super) fn render_fluent_sidebar(&self, cx: &mut Context<Self>) -> Div {
+    /// Unified left sidebar (primary workspace navigation, device status & controller
+    /// sub-navigation, and active profile footer).
+    pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> Div {
         let on_ctrl = self.page.is_controller_section();
         let on_prof = self.page == ActivePage::Profiles;
         let on_set = self.page == ActivePage::Settings;
@@ -147,8 +146,8 @@ impl DsMasterView {
             .flex_col()
             .gap(px(2.0))
             .child(
-                fluent_nav_item(
-                    "fluent-nav-controller",
+                sidebar_nav_item(
+                    "sidebar-nav-controller",
                     gamepad_icon(16.0, if on_ctrl { TEXT } else { TEXT_MUTED }),
                     "Controller",
                     None,
@@ -164,8 +163,8 @@ impl DsMasterView {
                 })),
             )
             .child(
-                fluent_nav_item(
-                    "fluent-nav-profiles",
+                sidebar_nav_item(
+                    "sidebar-nav-profiles",
                     layers_icon(16.0, if on_prof { TEXT } else { TEXT_MUTED }),
                     "Profiles",
                     Some(
@@ -185,8 +184,8 @@ impl DsMasterView {
                 })),
             )
             .child(
-                fluent_nav_item(
-                    "fluent-nav-settings",
+                sidebar_nav_item(
+                    "sidebar-nav-settings",
                     settings_icon(16.0, if on_set { TEXT } else { TEXT_MUTED }),
                     "Settings",
                     settings_trailing,
@@ -200,7 +199,7 @@ impl DsMasterView {
                 })),
             );
 
-        // Card 2: Middle "DualSense Hub" card (device summary + controller sub-navigation)
+        // Card 2: Device summary + controller sub-navigation
         let snap = self.selected_snapshot().copied();
         let count = self.handles.len();
 
@@ -375,7 +374,7 @@ impl DsMasterView {
                 let active = idx == self.selected_idx;
                 switcher = switcher.child(
                     pill_button(
-                        SharedString::from(format!("fluent-dev-slot-{idx}")),
+                        SharedString::from(format!("sidebar-dev-slot-{idx}")),
                         format!("Pad {}", idx + 1),
                         active,
                     )
@@ -418,8 +417,8 @@ impl DsMasterView {
                     .flex_col()
                     .gap(px(2.0))
                     .child(
-                        fluent_nav_item(
-                            "fluent-sub-overview",
+                        sidebar_nav_item(
+                            "sidebar-sub-overview",
                             layers_icon(15.0, sub_icon_col(ActivePage::QuickSettings)),
                             "Overview",
                             None,
@@ -433,8 +432,8 @@ impl DsMasterView {
                         })),
                     )
                     .child(
-                        fluent_nav_item(
-                            "fluent-sub-sticks",
+                        sidebar_nav_item(
+                            "sidebar-sub-sticks",
                             stick_icon(15.0, sub_icon_col(ActivePage::Sticks)),
                             "Sticks & curves",
                             None,
@@ -448,8 +447,8 @@ impl DsMasterView {
                         })),
                     )
                     .child(
-                        fluent_nav_item(
-                            "fluent-sub-triggers",
+                        sidebar_nav_item(
+                            "sidebar-sub-triggers",
                             trigger_icon(15.0, sub_icon_col(ActivePage::Triggers)),
                             "Triggers & haptics",
                             None,
@@ -463,8 +462,8 @@ impl DsMasterView {
                         })),
                     )
                     .child(
-                        fluent_nav_item(
-                            "fluent-sub-audio",
+                        sidebar_nav_item(
+                            "sidebar-sub-audio",
                             speaker_icon(15.0, sub_icon_col(ActivePage::Audio)),
                             "Audio & mic",
                             None,
@@ -478,8 +477,8 @@ impl DsMasterView {
                         })),
                     )
                     .child(
-                        fluent_nav_item(
-                            "fluent-sub-lighting",
+                        sidebar_nav_item(
+                            "sidebar-sub-lighting",
                             sun_icon(15.0, sub_icon_col(ActivePage::Lighting)),
                             "Lighting & LEDs",
                             None,
@@ -493,8 +492,8 @@ impl DsMasterView {
                         })),
                     )
                     .child(
-                        fluent_nav_item(
-                            "fluent-sub-motion",
+                        sidebar_nav_item(
+                            "sidebar-sub-motion",
                             gyro_icon(15.0, sub_icon_col(ActivePage::MotionRemap)),
                             "Motion & remap",
                             None,
@@ -508,8 +507,8 @@ impl DsMasterView {
                         })),
                     )
                     .child(
-                        fluent_nav_item(
-                            "fluent-sub-devinfo",
+                        sidebar_nav_item(
+                            "sidebar-sub-devinfo",
                             info_icon(15.0, sub_icon_col(ActivePage::DeviceInfo)),
                             "Device info",
                             None,
@@ -526,7 +525,7 @@ impl DsMasterView {
 
         // Card 3: Bottom active profile & version footer card
         let footer_card = div()
-            .id("fluent-footer-profile")
+            .id("sidebar-footer-profile")
             .w_full()
             .rounded(px(10.0))
             .bg(color(DRAWER_BG))

@@ -55,14 +55,6 @@ impl ControllerAppearance {
     }
 }
 
-/// Selects between the Fluent Design System 2 left sidebar and the classic dual-rail layout.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum SidebarStyle {
-    #[default]
-    Fluent,
-    Classic,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NamedProfile {
     pub name: String,
@@ -129,8 +121,6 @@ pub struct AppConfig {
     pub dsx_udp_enabled: bool,
     #[serde(default = "default_dsx_udp_port")]
     pub dsx_udp_port: u16,
-    #[serde(default)]
-    pub sidebar_style: SidebarStyle,
     pub profiles: Vec<NamedProfile>,
 }
 
@@ -157,7 +147,6 @@ impl Default for AppConfig {
             dsu_port: default_dsu_port(),
             dsx_udp_enabled: false,
             dsx_udp_port: default_dsx_udp_port(),
-            sidebar_style: SidebarStyle::Fluent,
             profiles: vec![NamedProfile {
                 name: "Default".to_owned(),
                 linked_exe: None,
@@ -336,24 +325,5 @@ auto_switch_profiles = true
         assert!(cfg.profiles[0].settings.virtual_mic_device);
         assert!(!cfg.profiles[1].settings.virtual_speaker_device);
         assert!(!cfg.profiles[1].settings.virtual_mic_device);
-    }
-
-    #[test]
-    fn sidebar_style_defaults_to_fluent_and_round_trips() {
-        let raw = r#"
-active_profile = "Default"
-"#;
-        let parsed: AppConfig = toml::from_str(raw).unwrap();
-        assert_eq!(parsed.sidebar_style, SidebarStyle::Fluent);
-
-        for style in [SidebarStyle::Fluent, SidebarStyle::Classic] {
-            let cfg = AppConfig {
-                sidebar_style: style,
-                ..Default::default()
-            };
-            let serialized = toml::to_string_pretty(&cfg).unwrap();
-            let round_tripped: AppConfig = toml::from_str(&serialized).unwrap();
-            assert_eq!(round_tripped.sidebar_style, style);
-        }
     }
 }

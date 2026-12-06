@@ -117,28 +117,6 @@ pub fn gamepad_icon(size: f32, col: u32) -> Div {
     })
 }
 
-pub fn sliders_icon(size: f32, col: u32) -> Div {
-    stroke_icon(size, col, ICON_STROKE, |b, xf| {
-        b.move_to(xf.pt(4.0, 7.0));
-        b.line_to(xf.pt(10.0, 7.0));
-        b.move_to(xf.pt(14.0, 7.0));
-        b.line_to(xf.pt(20.0, 7.0));
-        add_circle(b, xf, 12.0, 7.0, 2.0);
-
-        b.move_to(xf.pt(4.0, 12.0));
-        b.line_to(xf.pt(15.0, 12.0));
-        b.move_to(xf.pt(19.0, 12.0));
-        b.line_to(xf.pt(20.0, 12.0));
-        add_circle(b, xf, 17.0, 12.0, 2.0);
-
-        b.move_to(xf.pt(4.0, 17.0));
-        b.line_to(xf.pt(6.0, 17.0));
-        b.move_to(xf.pt(10.0, 17.0));
-        b.line_to(xf.pt(20.0, 17.0));
-        add_circle(b, xf, 8.0, 17.0, 2.0);
-    })
-}
-
 pub fn layers_icon(size: f32, col: u32) -> Div {
     stroke_icon(size, col, ICON_STROKE, |b, xf| {
         add_rounded_rect(b, xf, 4.0, 4.0, 6.8, 6.8, 1.6);
@@ -295,17 +273,6 @@ pub fn trash_icon(size: f32, col: u32) -> Div {
         b.line_to(xf.pt(10.2, 16.0));
         b.move_to(xf.pt(13.8, 10.5));
         b.line_to(xf.pt(13.8, 16.0));
-    })
-}
-
-pub fn sidebar_toggle_icon(size: f32, col: u32) -> Div {
-    stroke_icon(size, col, ICON_STROKE, |b, xf| {
-        add_rounded_rect(b, xf, 3.5, 4.5, 17.0, 15.0, 2.2);
-        b.move_to(xf.pt(9.0, 4.5));
-        b.line_to(xf.pt(9.0, 19.5));
-        b.move_to(xf.pt(15.5, 9.5));
-        b.line_to(xf.pt(12.5, 12.0));
-        b.line_to(xf.pt(15.5, 14.5));
     })
 }
 

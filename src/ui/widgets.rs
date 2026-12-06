@@ -10,7 +10,7 @@ use gpui::{
 use super::icons::{check_icon, close_x_icon, info_icon};
 use super::theme::{
     ACCENT, ACCENT_FG, ACCENT_SOLID, ACCENT_SOLID_HOVER, BORDER, BORDER_STRONG, DANGER,
-    DANGER_BORDER, DANGER_SURFACE, DANGER_SURFACE_HOVER, DRAWER_BG, FONT_SANS, RAIL_BG,
+    DANGER_BORDER, DANGER_SURFACE, DANGER_SURFACE_HOVER, FONT_SANS, RAIL_BG,
     SUCCESS, SURFACE, SURFACE_ALT, SURFACE_HOVER, TEXT, TEXT_MUTED, TEXT_SECONDARY, WELL_BG,
     ZONE_SECONDARY, color, color_alpha, hsv_to_rgb, overlay_shadow, rgb_to_u32,
 };
@@ -316,107 +316,6 @@ pub fn primary_cta_button(
         })
         .child(icon)
         .child(label.into())
-}
-
-/// Far-left 72px icon rail item (quiet neutral selection, icons match text role)
-pub fn icon_rail_item(
-    id: impl Into<SharedString>,
-    icon: Div,
-    label: &'static str,
-    active: bool,
-) -> Stateful<Div> {
-    let bg = if active { SURFACE_ALT } else { RAIL_BG };
-    let border = if active { BORDER_STRONG } else { RAIL_BG };
-    let text = if active { TEXT } else { TEXT_MUTED };
-    div()
-        .id(id.into())
-        .w(px(64.0))
-        .py_2()
-        .rounded(px(8.0))
-        .bg(color(bg))
-        .border_1()
-        .border_color(color(border))
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap_1()
-        .cursor_pointer()
-        .hover(move |s| {
-            if active {
-                s
-            } else {
-                s.bg(color(SURFACE))
-                    .border_color(color(SURFACE))
-                    .text_color(color(TEXT_SECONDARY))
-            }
-        })
-        .child(icon)
-        .child(
-            div()
-                .text_xs()
-                .font_weight(if active {
-                    FontWeight::MEDIUM
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_color(color(text))
-                .child(label),
-        )
-}
-
-/// Configuration drawer navigation row (strict 36px height, aligned 16px icon column)
-pub fn drawer_nav_item(
-    id: impl Into<SharedString>,
-    icon: Div,
-    label: impl Into<SharedString>,
-    active: bool,
-) -> Stateful<Div> {
-    let bg = if active { SURFACE_ALT } else { DRAWER_BG };
-    let border = if active { BORDER_STRONG } else { DRAWER_BG };
-    let text = if active { TEXT } else { TEXT_SECONDARY };
-    div()
-        .id(id.into())
-        .w_full()
-        .h(px(36.0))
-        .px_3()
-        .rounded(px(8.0))
-        .bg(color(bg))
-        .border_1()
-        .border_color(color(border))
-        .flex()
-        .items_center()
-        .gap_2()
-        .cursor_pointer()
-        .hover(move |s| {
-            if active {
-                s
-            } else {
-                s.bg(color(SURFACE))
-                    .border_color(color(SURFACE))
-                    .text_color(color(TEXT))
-            }
-        })
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .min_w(px(0.0))
-                .child(icon)
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(if active {
-                            FontWeight::MEDIUM
-                        } else {
-                            FontWeight::NORMAL
-                        })
-                        .text_color(color(text))
-                        .whitespace_nowrap()
-                        .child(label.into()),
-                ),
-        )
 }
 
 /// Inset status banner with crisp 16px vector icon (zero dots, zero glowing discs)
