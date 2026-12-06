@@ -1,0 +1,30 @@
+name: Bug Report
+description: Report a bug or unexpected behavior
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: controller
+    attributes:
+      label: Controller & Connection
+      options:
+        - DualSense (USB)
+        - DualSense (Bluetooth)
+        - DualSense Edge (USB)
+        - DualSense Edge (Bluetooth)
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened & how to reproduce
+      placeholder: Describe what you did, what happened, and what you expected.
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Logs or screenshots
+      description: Optional logs, error messages, or screenshots.
