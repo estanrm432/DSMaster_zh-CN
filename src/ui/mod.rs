@@ -1,5 +1,6 @@
 mod controller_view;
 mod dualsense_paths;
+mod fluent_sidebar;
 mod icons;
 pub mod theme;
 mod toast;
@@ -59,8 +60,8 @@ use crate::engine::profile::{
     RemappableButton, ResponseCurve, StickTuning, TriggerPreset, format_key_combo,
 };
 use crate::engine::profiles_store::{
-    AppConfig, ControllerAppearance, NamedProfile, config_path, load_config, open_config_dir,
-    save_config,
+    AppConfig, ControllerAppearance, NamedProfile, SidebarStyle, config_path, load_config,
+    open_config_dir, save_config,
 };
 use crate::engine::session::is_low_battery_alert;
 use crate::engine::{Engine, SeqLock, TelemetrySnapshot};
@@ -2331,7 +2332,10 @@ impl DsMasterView {
             .unwrap_or(self.config.cloak_physical);
 
         let mut left_group = div().flex().items_center().gap_3().min_w(px(0.0));
-        if !self.drawer_open && self.page.is_controller_section() {
+        if self.config.sidebar_style == SidebarStyle::Classic
+            && !self.drawer_open
+            && self.page.is_controller_section()
+        {
             left_group = left_group.child(
                 div()
                     .id("drawer-expand")
@@ -7238,6 +7242,45 @@ impl DsMasterView {
                     .flex_col()
                     .gap_2()
                     .child(setting_row(
+                        "Sidebar layout",
+                        "Switch between the Fluent 2 sidebar and the classic dual-rail layout",
+                        div()
+                            .p(px(3.0))
+                            .rounded(px(8.0))
+                            .bg(color(WELL_BG))
+                            .border_1()
+                            .border_color(color(BORDER))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                segmented_button(
+                                    "set-sidebar-fluent",
+                                    "Fluent",
+                                    self.config.sidebar_style == SidebarStyle::Fluent,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if this.config.sidebar_style != SidebarStyle::Fluent {
+                                        this.config.sidebar_style = SidebarStyle::Fluent;
+                                        this.commit_config(cx);
+                                    }
+                                })),
+                            )
+                            .child(
+                                segmented_button(
+                                    "set-sidebar-classic",
+                                    "Classic",
+                                    self.config.sidebar_style == SidebarStyle::Classic,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if this.config.sidebar_style != SidebarStyle::Classic {
+                                        this.config.sidebar_style = SidebarStyle::Classic;
+                                        this.commit_config(cx);
+                                    }
+                                })),
+                            ),
+                    ))
+                    .child(setting_row(
                         "Work in background",
                         "Keep running in the system tray when closing the window",
                         toggle_switch("set-bg-sw", bg_on).on_click(cx.listener(
@@ -8172,7 +8215,6 @@ impl Render for DsMasterView {
         }
 
         let titlebar = self.render_titlebar();
-        let icon_rail = self.render_icon_rail(cx);
 
         let page_content = match self.page {
             ActivePage::QuickSettings => self.render_quick_settings(cx),
@@ -8269,11 +8311,18 @@ impl Render for DsMasterView {
             .flex_row()
             .flex_1()
             .min_h(px(0.0))
-            .w_full()
-            .child(icon_rail);
+            .w_full();
 
-        if self.drawer_open && self.page.is_controller_section() {
-            workspace_row = workspace_row.child(self.render_config_drawer(cx));
+        match self.config.sidebar_style {
+            SidebarStyle::Fluent => {
+                workspace_row = workspace_row.child(self.render_fluent_sidebar(cx));
+            }
+            SidebarStyle::Classic => {
+                workspace_row = workspace_row.child(self.render_icon_rail(cx));
+                if self.drawer_open && self.page.is_controller_section() {
+                    workspace_row = workspace_row.child(self.render_config_drawer(cx));
+                }
+            }
         }
 
         workspace_row = workspace_row.child(

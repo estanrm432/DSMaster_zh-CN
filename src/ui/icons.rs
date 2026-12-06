@@ -1,6 +1,6 @@
 use gpui::{Div, PathBuilder, Pixels, Point, Window, canvas, div, point, prelude::*, px};
 
-use super::theme::color;
+use super::theme::{color, color_alpha};
 
 const ICON_STROKE: f32 = 1.6;
 const MICRO_STROKE: f32 = 1.9;
@@ -382,4 +382,40 @@ pub fn bolt_icon(size: f32, col: u32) -> Div {
         b.line_to(xf.pt(12.5, 10.5));
         b.close();
     })
+}
+
+pub fn battery_icon(size: f32, percent: u8, col: u32) -> Div {
+    let frac = (percent.min(100) as f32) / 100.0;
+    div().size(px(size)).flex_shrink_0().child(
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window: &mut Window, _| {
+                let xf = IconXf::from_bounds(bounds, 24.0);
+                // Battery shell outline
+                let mut outline = PathBuilder::stroke(xf.stroke_w(1.7));
+                add_rounded_rect(&mut outline, &xf, 2.0, 6.2, 17.2, 11.6, 2.2);
+                if let Ok(path) = outline.build() {
+                    window.paint_path(path, color_alpha(col, 0xD9));
+                }
+
+                // Solid positive terminal cap
+                let mut cap = PathBuilder::fill();
+                add_rounded_rect(&mut cap, &xf, 20.0, 9.4, 2.0, 5.2, 0.9);
+                if let Ok(path) = cap.build() {
+                    window.paint_path(path, color_alpha(col, 0xD9));
+                }
+
+                // Proportional inner charge bar (minimum 2.4 units when non-zero for crispness)
+                let fill_w = (12.2 * frac).max(if percent > 0 { 2.4 } else { 0.0 });
+                if fill_w > 0.0 {
+                    let mut fill = PathBuilder::fill();
+                    add_rounded_rect(&mut fill, &xf, 4.5, 8.7, fill_w, 6.6, 1.0);
+                    if let Ok(path) = fill.build() {
+                        window.paint_path(path, color(col));
+                    }
+                }
+            },
+        )
+        .size_full(),
+    )
 }
