@@ -241,11 +241,34 @@ fn select_svg_template(appearance: ControllerAppearance, detected_is_edge: bool)
     }
 }
 
+/// Windows system fonts that carry Simplified Chinese glyphs, probed in order.
+/// The toast banner text is rendered through resvg, whose font database only
+/// contains the bundled DM Sans faces, so a CJK fallback has to be added
+/// explicitly or Chinese banner text would render as empty boxes.
+const CJK_FALLBACK_FONTS: [&str; 5] = [
+    r"C:\Windows\Fonts\msyh.ttc",
+    r"C:\Windows\Fonts\msyhbd.ttc",
+    r"C:\Windows\Fonts\simhei.ttf",
+    r"C:\Windows\Fonts\simsun.ttc",
+    r"C:\Windows\Fonts\Deng.ttf",
+];
+
 fn build_fontdb() -> Arc<resvg::usvg::fontdb::Database> {
-    let mut db = resvg::usvg::fontdb::Database::new();
-    db.load_font_data(FONT_DMSANS_500.to_vec());
-    db.load_font_data(FONT_DMSANS_600.to_vec());
-    Arc::new(db)
+    static FONTDB: std::sync::OnceLock<Arc<resvg::usvg::fontdb::Database>> =
+        std::sync::OnceLock::new();
+    FONTDB
+        .get_or_init(|| {
+            let mut db = resvg::usvg::fontdb::Database::new();
+            db.load_font_data(FONT_DMSANS_500.to_vec());
+            db.load_font_data(FONT_DMSANS_600.to_vec());
+            for path in CJK_FALLBACK_FONTS {
+                if std::path::Path::new(path).is_file() {
+                    let _ = db.load_font_file(path);
+                }
+            }
+            Arc::new(db)
+        })
+        .clone()
 }
 
 fn build_banner_svg(payload: &ToastPayload) -> String {
@@ -258,7 +281,7 @@ fn build_banner_svg(payload: &ToastPayload) -> String {
 
     let (pill_stroke, pill_stroke_opacity, text_block, battery_block) = match payload.kind {
         ToastKind::Connected => {
-            let title = format!("{model_name} Connected");
+            let title = format!("{model_name} 已连接");
             let charging = matches!(payload.battery_status, BatteryStatus::Charging);
             let pct = payload.battery_percent.unwrap_or(0).min(100);
             let fill_color = if charging {
@@ -309,7 +332,7 @@ fn build_banner_svg(payload: &ToastPayload) -> String {
             ("#ffffff", "0.12", text_svg, batt_svg)
         }
         ToastKind::Disconnected => {
-            let title = format!("{model_name} Disconnected");
+            let title = format!("{model_name} 未连接");
             let text_svg = format!(
                 r##"
             <text x="118" y="54" font-family="DM Sans" font-weight="600" font-size="17" fill="#f1f5f9">{title}</text>
@@ -318,7 +341,7 @@ fn build_banner_svg(payload: &ToastPayload) -> String {
             ("#ffffff", "0.12", text_svg, String::new())
         }
         ToastKind::LowBattery => {
-            let title = format!("{model_name} Low Battery");
+            let title = format!("{model_name} 电量低");
             let pct = payload.battery_percent.unwrap_or(0).min(100);
             let fill_w = if pct == 0 {
                 0.0
@@ -335,7 +358,7 @@ fn build_banner_svg(payload: &ToastPayload) -> String {
             let text_svg = format!(
                 r##"
             <text x="118" y="43" font-family="DM Sans" font-weight="600" font-size="16" fill="#f1f5f9">{title}</text>
-            <text x="118" y="63" font-family="DM Sans" font-weight="500" font-size="12.5" fill="#fca5a5">Connect USB to charge</text>
+            <text x="118" y="63" font-family="DM Sans" font-weight="500" font-size="12.5" fill="#fca5a5">连接 USB 充电</text>
             "##
             );
             let batt_svg = format!(
@@ -742,8 +765,8 @@ mod tests {
             scale_percent: 100,
         };
         let edge_svg = build_banner_svg(&edge_payload);
-        assert!(edge_svg.contains("DualSense Edge Low Battery"));
-        assert!(edge_svg.contains("Connect USB to charge"));
+        assert!(edge_svg.contains("DualSense Edge 电量低"));
+        assert!(edge_svg.contains("连接 USB 充电"));
         assert!(edge_svg.contains("15%"));
         assert!(edge_svg.contains("#f87171"));
 
@@ -760,8 +783,8 @@ mod tests {
             scale_percent: 100,
         };
         let std_svg = build_banner_svg(&std_payload);
-        assert!(std_svg.contains("DualSense Low Battery"));
-        assert!(std_svg.contains("Connect USB to charge"));
+        assert!(std_svg.contains("DualSense 电量低"));
+        assert!(std_svg.contains("连接 USB 充电"));
         assert!(std_svg.contains("10%"));
         assert!(std_svg.contains("#f87171"));
     }

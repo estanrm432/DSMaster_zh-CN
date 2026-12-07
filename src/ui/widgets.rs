@@ -369,9 +369,9 @@ pub fn status_info_pill(label: impl Into<SharedString>) -> Div {
 /// Compact driver install status pill for Settings rows (crisp 16px vector check / close icon)
 pub fn driver_status_pill(installed: bool) -> Div {
     let status = if installed {
-        "Installed"
+        "已安装"
     } else {
-        "Missing"
+        "未安装"
     };
     div()
         .h(px(28.0))
@@ -656,9 +656,9 @@ pub fn deadzone_showcase(raw: [u8; 2], out: [u8; 2], tuning: StickTuning, connec
         .round() as u32;
 
     let readout = if connected {
-        format!("In {raw_pct}% · Out {out_pct}%")
+        format!("输入 {raw_pct}% · 输出 {out_pct}%")
     } else {
-        "Move stick to test".to_owned()
+        "移动摇杆测试".to_owned()
     };
 
     let readout_el = div()
@@ -851,7 +851,7 @@ pub fn response_curve_chart(raw: [u8; 2], tuning: StickTuning) -> Div {
                     div()
                         .text_xs()
                         .text_color(color(TEXT_MUTED))
-                        .child("In → Out"),
+                        .child("输入 → 输出"),
                 )
                 .child(
                     div()
@@ -966,11 +966,11 @@ pub fn trigger_travel_gauge(
                 .text_xs()
                 .text_color(color(TEXT_MUTED))
                 .child(format!(
-                    "Deadzone {}%",
+                    "死区 {}%",
                     (deadzone as f32 * 100.0 / 255.0).round() as u32
                 ))
                 .child(format!(
-                    "Hair cap {}%",
+                    "短行程上限 {}%",
                     (hair_trigger as f32 * 100.0 / 255.0).round() as u32
                 )),
         )

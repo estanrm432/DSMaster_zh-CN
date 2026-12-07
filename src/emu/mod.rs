@@ -46,17 +46,17 @@ impl From<ParsedOutputReport> for FeedbackState {
 
 #[derive(Debug, Error)]
 pub enum EmuError {
-    #[error("ViGEmBus driver not found; install Nefarius ViGEmBus")]
+    #[error("未找到 ViGEmBus 驱动，请先安装 Nefarius ViGEmBus")]
     DriverNotFound,
-    #[error("ViGEmBus version mismatch or rejected")]
+    #[error("ViGEmBus 版本不匹配或被拒绝")]
     IncompatibleVersion,
-    #[error("no free ViGEmBus target serial slot")]
+    #[error("没有可用的 ViGEmBus 目标序列号槽位")]
     NoFreeSlot,
-    #[error("virtual DualSense backend error: {0}")]
+    #[error("虚拟 DualSense 后端错误：{0}")]
     VirtualDualSense(String),
-    #[error("Win32 API {0} failed with code 0x{1:08X}")]
+    #[error("Win32 API {0} 调用失败，错误码 0x{1:08X}")]
     Win32(&'static str, u32),
-    #[error("OS error in {0}: code {1}")]
+    #[error("{0} 中的系统错误：代码 {1}")]
     Os(&'static str, u32),
 }
 

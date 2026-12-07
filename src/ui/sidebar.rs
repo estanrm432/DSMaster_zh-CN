@@ -114,9 +114,9 @@ impl DsMasterView {
 
         let profile_count = self.config.profiles.len();
         let prof_count_label = if profile_count == 1 {
-            "1 profile".to_owned()
+            "1 个配置文件".to_owned()
         } else {
-            format!("{profile_count} profiles")
+            format!("{profile_count} 个配置文件")
         };
 
         // Card 1: Top primary workspace navigation
@@ -149,7 +149,7 @@ impl DsMasterView {
                 sidebar_nav_item(
                     "sidebar-nav-controller",
                     gamepad_icon(16.0, if on_ctrl { TEXT } else { TEXT_MUTED }),
-                    "Controller",
+                    "手柄",
                     None,
                     36.0,
                     on_ctrl,
@@ -166,7 +166,7 @@ impl DsMasterView {
                 sidebar_nav_item(
                     "sidebar-nav-profiles",
                     layers_icon(16.0, if on_prof { TEXT } else { TEXT_MUTED }),
-                    "Profiles",
+                    "配置文件",
                     Some(
                         div()
                             .text_size(px(11.5))
@@ -187,7 +187,7 @@ impl DsMasterView {
                 sidebar_nav_item(
                     "sidebar-nav-settings",
                     settings_icon(16.0, if on_set { TEXT } else { TEXT_MUTED }),
-                    "Settings",
+                    "设置",
                     settings_trailing,
                     36.0,
                     on_set,
@@ -230,13 +230,13 @@ impl DsMasterView {
                     (batt_pct as f32 / 100.0).max(0.05)
                 };
                 let transport_lbl = match (s.transport, is_charging) {
-                    (Transport::Bluetooth, false) => "Bluetooth",
+                    (Transport::Bluetooth, false) => "蓝牙",
                     (Transport::Usb, false) => "USB",
-                    (Transport::Bluetooth, true) => "BT · Charging",
-                    (Transport::Usb, true) => "USB · Charging",
+                    (Transport::Bluetooth, true) => "蓝牙 · 充电中",
+                    (Transport::Usb, true) => "USB · 充电中",
                 };
                 let emu_lbl = match s.emulation {
-                    EmulationMode::None => "Passthrough",
+                    EmulationMode::None => "直通",
                     EmulationMode::Xbox360 => "Xbox 360",
                     EmulationMode::DualShock4 => "DualShock 4",
                     EmulationMode::DualSense => "DualSense",
@@ -349,14 +349,14 @@ impl DsMasterView {
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(color(TEXT_SECONDARY))
                                 .whitespace_nowrap()
-                                .child("No controller"),
+                                .child("未连接手柄"),
                         )
                         .child(
                             div()
                                 .text_size(px(11.5))
                                 .text_color(color(TEXT_MUTED))
                                 .whitespace_nowrap()
-                                .child("Offline"),
+                                .child("离线"),
                         ),
                 )
                 .child(
@@ -364,7 +364,7 @@ impl DsMasterView {
                         .text_size(px(11.5))
                         .text_color(color(TEXT_MUTED))
                         .whitespace_nowrap()
-                        .child("Connect via USB or Bluetooth"),
+                        .child("通过 USB 或蓝牙连接"),
                 ),
         };
 
@@ -375,7 +375,7 @@ impl DsMasterView {
                 switcher = switcher.child(
                     pill_button(
                         SharedString::from(format!("sidebar-dev-slot-{idx}")),
-                        format!("Pad {}", idx + 1),
+                        format!("{} 号手柄", idx + 1),
                         active,
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -409,7 +409,7 @@ impl DsMasterView {
                     .text_size(px(11.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(color(TEXT_MUTED))
-                    .child("Controller"),
+                    .child("手柄"),
             )
             .child(
                 div()
@@ -420,7 +420,7 @@ impl DsMasterView {
                         sidebar_nav_item(
                             "sidebar-sub-overview",
                             layers_icon(15.0, sub_icon_col(ActivePage::QuickSettings)),
-                            "Overview",
+                            "概览",
                             None,
                             34.0,
                             self.page == ActivePage::QuickSettings,
@@ -435,7 +435,7 @@ impl DsMasterView {
                         sidebar_nav_item(
                             "sidebar-sub-sticks",
                             stick_icon(15.0, sub_icon_col(ActivePage::Sticks)),
-                            "Sticks & curves",
+                            "摇杆与曲线",
                             None,
                             34.0,
                             self.page == ActivePage::Sticks,
@@ -450,7 +450,7 @@ impl DsMasterView {
                         sidebar_nav_item(
                             "sidebar-sub-triggers",
                             trigger_icon(15.0, sub_icon_col(ActivePage::Triggers)),
-                            "Triggers & haptics",
+                            "扳机与触觉反馈",
                             None,
                             34.0,
                             self.page == ActivePage::Triggers,
@@ -465,7 +465,7 @@ impl DsMasterView {
                         sidebar_nav_item(
                             "sidebar-sub-audio",
                             speaker_icon(15.0, sub_icon_col(ActivePage::Audio)),
-                            "Audio & mic",
+                            "音频与麦克风",
                             None,
                             34.0,
                             self.page == ActivePage::Audio,
@@ -480,7 +480,7 @@ impl DsMasterView {
                         sidebar_nav_item(
                             "sidebar-sub-lighting",
                             sun_icon(15.0, sub_icon_col(ActivePage::Lighting)),
-                            "Lighting & LEDs",
+                            "灯光与指示灯",
                             None,
                             34.0,
                             self.page == ActivePage::Lighting,
@@ -495,7 +495,7 @@ impl DsMasterView {
                         sidebar_nav_item(
                             "sidebar-sub-motion",
                             gyro_icon(15.0, sub_icon_col(ActivePage::MotionRemap)),
-                            "Motion & remap",
+                            "体感与重映射",
                             None,
                             34.0,
                             self.page == ActivePage::MotionRemap,
@@ -510,7 +510,7 @@ impl DsMasterView {
                         sidebar_nav_item(
                             "sidebar-sub-devinfo",
                             info_icon(15.0, sub_icon_col(ActivePage::DeviceInfo)),
-                            "Device info",
+                            "设备信息",
                             None,
                             34.0,
                             self.page == ActivePage::DeviceInfo,
@@ -537,7 +537,7 @@ impl DsMasterView {
             .gap(px(10.0))
             .cursor_pointer()
             .hover(|s| s.bg(color(SURFACE)).border_color(color(BORDER_STRONG)))
-            .tooltip(text_tooltip("Open profiles"))
+            .tooltip(text_tooltip("打开配置文件"))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.page = ActivePage::Profiles;
                 cx.notify();

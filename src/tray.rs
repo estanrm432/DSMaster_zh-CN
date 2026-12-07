@@ -308,25 +308,25 @@ pub struct TrayState {
 impl TrayState {
     pub fn tooltip(&self) -> String {
         let mode = match self.emulation {
-            EmulationMode::None => "Passthrough",
+            EmulationMode::None => "直通",
             EmulationMode::Xbox360 => "Xbox 360",
             EmulationMode::DualShock4 => "DualShock 4",
             EmulationMode::DualSense => "DualSense",
         };
         let batt_seg = self.battery_percent.map(|pct| {
             if self.battery_charging {
-                format!(" · {pct}% Charging")
+                format!(" · {pct}% 充电中")
             } else {
                 format!(" · {pct}%")
             }
         }).unwrap_or_default();
         let raw = if self.connected_count == 0 {
-            format!("DSMaster - {mode} (Idle)")
+            format!("DSMaster - {mode}（空闲）")
         } else if self.connected_count == 1 {
             format!("DSMaster - {mode}{batt_seg}")
         } else {
             format!(
-                "DSMaster - {mode}{batt_seg} ({} connected)",
+                "DSMaster - {mode}{batt_seg}（{} 个已连接）",
                 self.connected_count
             )
         };
@@ -759,16 +759,16 @@ fn show_context_menu(hwnd: HWND, ctx: &TrayWindowCtx) {
     };
 
     let show_label = if snapshot.window_visible {
-        to_wide_null("Hide to Tray")
+        to_wide_null("隐藏到托盘")
     } else {
-        to_wide_null("Show DSMaster")
+        to_wide_null("显示 DSMaster")
     };
-    let mode_none = to_wide_null("Mode: Off (Passthrough)");
-    let mode_x360 = to_wide_null("Mode: Xbox 360");
-    let mode_ds4 = to_wide_null("Mode: DualShock 4");
-    let mode_ds5 = to_wide_null("Mode: DualSense");
-    let cloak_label = to_wide_null("Cloak Physical Controller");
-    let quit_label = to_wide_null("Quit DSMaster");
+    let mode_none = to_wide_null("模式：关闭（直通）");
+    let mode_x360 = to_wide_null("模式：Xbox 360");
+    let mode_ds4 = to_wide_null("模式：DualShock 4");
+    let mode_ds5 = to_wide_null("模式：DualSense");
+    let cloak_label = to_wide_null("隐藏物理手柄");
+    let quit_label = to_wide_null("退出 DSMaster");
 
     let check_flag = |active: bool| if active { MF_CHECKED } else { MF_UNCHECKED };
     let cloak_flags = MF_STRING
@@ -1169,7 +1169,7 @@ mod tests {
         };
         let tip = state.tooltip();
         assert!(tip.encode_utf16().count() <= 127);
-        assert_eq!(tip, "DSMaster - Xbox 360 · 65% Charging (2 connected)");
+        assert_eq!(tip, "DSMaster - Xbox 360 · 65% 充电中（2 个已连接）");
     }
 
     #[test]

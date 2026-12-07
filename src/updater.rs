@@ -182,18 +182,18 @@ fn fetch_latest_release_json() -> Result<String, String> {
         ])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
-        .map_err(|e| format!("Failed to invoke curl.exe: {e}"))?;
+        .map_err(|e| format!("无法调用 curl.exe：{e}"))?;
 
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         return Err(if stderr.is_empty() {
-            format!("Update check failed (exit {:?})", out.status.code())
+            format!("检查更新失败（退出码 {:?}）", out.status.code())
         } else {
-            format!("Update check failed: {stderr}")
+            format!("检查更新失败：{stderr}")
         });
     }
 
-    String::from_utf8(out.stdout).map_err(|e| format!("Invalid UTF-8 from GitHub API: {e}"))
+    String::from_utf8(out.stdout).map_err(|e| format!("GitHub API 返回的 UTF-8 无效：{e}"))
 }
 
 /// Depth-aware scanner for the GitHub `/releases/latest` payload so fields inside
@@ -305,12 +305,12 @@ pub fn parse_release_json(json: &str) -> Result<ReleaseInfo, String> {
     }
 
     if draft || prerelease {
-        return Err("Latest release is marked as draft or prerelease".to_owned());
+        return Err("最新版本被标记为草稿或预发布".to_owned());
     }
 
-    let tag = tag_name.ok_or_else(|| "Release response missing tag_name".to_owned())?;
+    let tag = tag_name.ok_or_else(|| "发布信息缺少 tag_name 字段".to_owned())?;
     let (maj, min, pat) =
-        parse_semver(&tag).ok_or_else(|| format!("Unsupported release version tag: {tag}"))?;
+        parse_semver(&tag).ok_or_else(|| format!("不支持的发布版本标签：{tag}"))?;
     let version = format!("{maj}.{min}.{pat}");
 
     let release_url = html_url
@@ -318,8 +318,8 @@ pub fn parse_release_json(json: &str) -> Result<ReleaseInfo, String> {
         .unwrap_or_else(|| format!("{ALLOWED_RELEASE_PREFIX}tag/{tag}"));
 
     let (zip_name, zip_url) =
-        zip_asset.ok_or_else(|| "Release is missing the Windows x64 zip asset".to_owned())?;
-    let sums_url = sums_url.ok_or_else(|| "Release is missing SHA256SUMS.txt".to_owned())?;
+        zip_asset.ok_or_else(|| "发布中缺少 Windows x64 zip 资源".to_owned())?;
+    let sums_url = sums_url.ok_or_else(|| "发布中缺少 SHA256SUMS.txt".to_owned())?;
 
     Ok(ReleaseInfo {
         version,
@@ -333,7 +333,7 @@ pub fn parse_release_json(json: &str) -> Result<ReleaseInfo, String> {
 
 fn parse_json_string(bytes: &[u8], i: &mut usize) -> Result<String, String> {
     if bytes.get(*i) != Some(&b'"') {
-        return Err("Expected JSON string".to_owned());
+        return Err("期望 JSON 字符串".to_owned());
     }
     *i += 1;
     let mut out = String::new();
@@ -344,7 +344,7 @@ fn parse_json_string(bytes: &[u8], i: &mut usize) -> Result<String, String> {
             b'"' => return Ok(out),
             b'\\' => {
                 if *i >= bytes.len() {
-                    return Err("Unterminated JSON escape".to_owned());
+                    return Err("JSON 转义序列未结束".to_owned());
                 }
                 let esc = bytes[*i];
                 *i += 1;
@@ -378,12 +378,12 @@ fn parse_json_string(bytes: &[u8], i: &mut usize) -> Result<String, String> {
                     *i += 1;
                 }
                 let chunk = std::str::from_utf8(&bytes[start..*i])
-                    .map_err(|e| format!("Invalid UTF-8 in JSON string: {e}"))?;
+                    .map_err(|e| format!("JSON 字符串包含无效 UTF-8：{e}"))?;
                 out.push_str(chunk);
             }
         }
     }
-    Err("Unterminated JSON string".to_owned())
+    Err("JSON 字符串未结束".to_owned())
 }
 
 fn parse_json_bool(bytes: &[u8], i: &mut usize) -> Option<bool> {
@@ -441,12 +441,12 @@ fn prepare_update(
     if !release.zip_url.starts_with(ALLOWED_DOWNLOAD_PREFIX)
         || !release.sums_url.starts_with(ALLOWED_DOWNLOAD_PREFIX)
     {
-        return Err("Refusing to download update from untrusted URL".to_owned());
+        return Err("拒绝从不受信任的 URL 下载更新".to_owned());
     }
 
     let tag_dir = sanitize_filename(&release.tag);
     if tag_dir.is_empty() {
-        return Err("Invalid release tag".to_owned());
+        return Err("发布标签无效".to_owned());
     }
 
     let stage_root = std::env::temp_dir()
@@ -455,7 +455,7 @@ fn prepare_update(
         .join(&tag_dir);
     let _ = fs::remove_dir_all(&stage_root);
     fs::create_dir_all(&stage_root)
-        .map_err(|e| format!("Failed to create temp update folder: {e}"))?;
+        .map_err(|e| format!("无法创建临时更新目录：{e}"))?;
 
     let zip_path = stage_root.join(&release.zip_name);
     let sums_path = stage_root.join("SHA256SUMS.txt");
@@ -465,33 +465,33 @@ fn prepare_update(
 
     *phase.lock() = UpdateInstallPhase::Verifying;
     let sums_text = fs::read_to_string(&sums_path)
-        .map_err(|e| format!("Failed to read SHA256SUMS.txt: {e}"))?;
+        .map_err(|e| format!("无法读取 SHA256SUMS.txt：{e}"))?;
 
     let expected_zip_hash = find_expected_sha256(&sums_text, &release.zip_name)
-        .ok_or_else(|| format!("SHA256SUMS.txt has no entry for {}", release.zip_name))?;
+        .ok_or_else(|| format!("SHA256SUMS.txt 中没有 {} 的条目", release.zip_name))?;
     let expected_exe_hash = find_expected_sha256(&sums_text, "dsmaster.exe")
-        .ok_or_else(|| "SHA256SUMS.txt has no entry for dsmaster.exe".to_owned())?;
+        .ok_or_else(|| "SHA256SUMS.txt 中没有 dsmaster.exe 的条目".to_owned())?;
 
     let actual_zip_hash = sha256_file(&zip_path)?;
     if actual_zip_hash != expected_zip_hash {
         let _ = fs::remove_dir_all(&stage_root);
-        return Err("Downloaded archive failed SHA-256 verification".to_owned());
+        return Err("下载的压缩包未通过 SHA-256 校验".to_owned());
     }
 
     *phase.lock() = UpdateInstallPhase::Extracting;
     let extract_dir = stage_root.join("extracted");
     fs::create_dir_all(&extract_dir)
-        .map_err(|e| format!("Failed to create extract folder: {e}"))?;
+        .map_err(|e| format!("无法创建解压目录：{e}"))?;
     extract_zip(&zip_path, &extract_dir)?;
 
     let staged_exe = locate_extracted_exe(&extract_dir)
-        .ok_or_else(|| "Release archive did not contain dsmaster.exe".to_owned())?;
+        .ok_or_else(|| "发布压缩包中不包含 dsmaster.exe".to_owned())?;
 
     validate_exe_file(&staged_exe)?;
     let actual_exe_hash = sha256_file(&staged_exe)?;
     if actual_exe_hash != expected_exe_hash {
         let _ = fs::remove_dir_all(&stage_root);
-        return Err("Extracted dsmaster.exe failed SHA-256 verification".to_owned());
+        return Err("解压出的 dsmaster.exe 未通过 SHA-256 校验".to_owned());
     }
 
     let _ = fs::remove_file(&zip_path);
@@ -504,7 +504,7 @@ fn prepare_update(
 fn download_file(url: &str, dest: &Path) -> Result<(), String> {
     let dest_str = dest
         .to_str()
-        .ok_or_else(|| "Invalid temporary download path".to_owned())?;
+        .ok_or_else(|| "临时下载路径无效".to_owned())?;
     let out = Command::new("curl.exe")
         .args([
             "-fsSL",
@@ -522,14 +522,14 @@ fn download_file(url: &str, dest: &Path) -> Result<(), String> {
         ])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
-        .map_err(|e| format!("Failed to invoke curl.exe: {e}"))?;
+        .map_err(|e| format!("无法调用 curl.exe：{e}"))?;
 
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         return Err(if stderr.is_empty() {
-            format!("Download failed (exit {:?})", out.status.code())
+            format!("下载失败（退出码 {:?}）", out.status.code())
         } else {
-            format!("Download failed: {stderr}")
+            format!("下载失败：{stderr}")
         });
     }
     Ok(())
@@ -543,14 +543,14 @@ fn extract_zip(zip_path: &Path, dest_dir: &Path) -> Result<(), String> {
         .arg(dest_dir)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
-        .map_err(|e| format!("Failed to invoke tar.exe: {e}"))?;
+        .map_err(|e| format!("无法调用 tar.exe：{e}"))?;
 
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         return Err(if stderr.is_empty() {
-            format!("Extraction failed (exit {:?})", out.status.code())
+            format!("解压失败（退出码 {:?}）", out.status.code())
         } else {
-            format!("Extraction failed: {stderr}")
+            format!("解压失败：{stderr}")
         });
     }
     Ok(())
@@ -569,16 +569,16 @@ fn locate_extracted_exe(extract_dir: &Path) -> Option<PathBuf> {
 }
 
 fn validate_exe_file(path: &Path) -> Result<(), String> {
-    let meta = fs::metadata(path).map_err(|e| format!("Staged binary unreadable: {e}"))?;
+    let meta = fs::metadata(path).map_err(|e| format!("暂存的可执行文件无法读取：{e}"))?;
     if meta.len() < MIN_EXE_BYTES {
-        return Err("Extracted dsmaster.exe is unexpectedly small".to_owned());
+        return Err("解压出的 dsmaster.exe 大小异常".to_owned());
     }
-    let mut f = File::open(path).map_err(|e| format!("Failed to open staged binary: {e}"))?;
+    let mut f = File::open(path).map_err(|e| format!("无法打开暂存的可执行文件：{e}"))?;
     let mut magic = [0u8; 2];
     f.read_exact(&mut magic)
-        .map_err(|e| format!("Failed to read staged binary header: {e}"))?;
+        .map_err(|e| format!("无法读取暂存可执行文件头：{e}"))?;
     if &magic != b"MZ" {
-        return Err("Extracted dsmaster.exe is not a valid Windows executable".to_owned());
+        return Err("解压出的 dsmaster.exe 不是有效的 Windows 可执行文件".to_owned());
     }
     Ok(())
 }
@@ -604,7 +604,7 @@ fn swap_binary_in_place(current_exe: &Path, staged_exe: &Path) -> Result<(), Swa
             Err(SwapError::PermissionDenied)
         } else {
             Err(SwapError::Other(format!(
-                "Failed to remove previous backup binary: {e}"
+                "无法删除旧的备份文件：{e}"
             )))
         };
     }
@@ -614,7 +614,7 @@ fn swap_binary_in_place(current_exe: &Path, staged_exe: &Path) -> Result<(), Swa
             Err(SwapError::PermissionDenied)
         } else {
             Err(SwapError::Other(format!(
-                "Failed to move running executable aside: {e}"
+                "无法移开正在运行的可执行文件：{e}"
             )))
         };
     }
@@ -625,7 +625,7 @@ fn swap_binary_in_place(current_exe: &Path, staged_exe: &Path) -> Result<(), Swa
             Err(SwapError::PermissionDenied)
         } else {
             Err(SwapError::Other(format!(
-                "Failed to copy updated executable into place: {e}"
+                "无法将更新后的可执行文件复制到位：{e}"
             )))
         };
     }
@@ -643,7 +643,7 @@ pub fn apply_and_relaunch<F: FnOnce()>(
     before_relaunch: F,
 ) -> Result<(), String> {
     let current_exe =
-        std::env::current_exe().map_err(|e| format!("Unable to resolve current exe path: {e}"))?;
+        std::env::current_exe().map_err(|e| format!("无法解析当前可执行文件路径：{e}"))?;
     let current_pid = std::process::id();
 
     match swap_binary_in_place(&current_exe, &prepared.staged_exe) {
@@ -653,7 +653,7 @@ pub fn apply_and_relaunch<F: FnOnce()>(
                 .arg(WAIT_PID_ARG)
                 .arg(current_pid.to_string())
                 .spawn()
-                .map_err(|e| format!("Updated binary installed, but failed to relaunch: {e}"))?;
+                .map_err(|e| format!("更新已安装，但重启失败：{e}"))?;
             Ok(())
         }
         Err(SwapError::PermissionDenied) => {
@@ -734,14 +734,14 @@ fn launch_elevated_swap_helper(
     // SAFETY: `sei` points to valid NUL-terminated UTF-16 buffers for the duration of the call.
     unsafe {
         ShellExecuteExW(&mut sei)
-            .map_err(|e| format!("Administrator permission was canceled or failed ({e})"))?;
+            .map_err(|e| format!("管理员权限被取消或失败（{e}）"))?;
     }
     Ok(())
 }
 
 pub fn open_release_url(url: &str) -> Result<(), String> {
     if !url.starts_with(ALLOWED_RELEASE_PREFIX) {
-        return Err("Refusing to open untrusted release URL".to_owned());
+        return Err("拒绝打开不受信任的发布 URL".to_owned());
     }
     let verb = wide_null(OsStr::new("open"));
     let target = wide_null(OsStr::new(url));
@@ -757,7 +757,7 @@ pub fn open_release_url(url: &str) -> Result<(), String> {
         )
     };
     if (res.0 as isize) <= 32 {
-        return Err("Failed to open release notes in browser".to_owned());
+        return Err("无法在浏览器中打开更新日志".to_owned());
     }
     Ok(())
 }

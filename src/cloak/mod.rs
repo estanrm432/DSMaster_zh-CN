@@ -61,13 +61,13 @@ const IOCTL_SET_ACTIVE: u32 = ctl_code(
 
 #[derive(Debug, Error)]
 pub enum CloakError {
-    #[error("HidHide driver is not installed or unavailable")]
+    #[error("HidHide 驱动未安装或不可用")]
     DriverNotFound,
-    #[error("invalid executable path for HidHide whitelist: {0}")]
+    #[error("HidHide 白名单的可执行文件路径无效：{0}")]
     InvalidPath(String),
-    #[error("Win32 API {0} failed with code 0x{1:08X}")]
+    #[error("Win32 API {0} 调用失败，错误码 0x{1:08X}")]
     Win32(&'static str, u32),
-    #[error("OS error in {0}: code {1}")]
+    #[error("{0} 中的系统错误：代码 {1}")]
     Os(&'static str, u32),
 }
 
@@ -163,7 +163,7 @@ fn ioctl_get_multi_sz(handle: HANDLE, code: u32) -> Result<Vec<String>, CloakErr
     if first.is_err() {
         let err = unsafe { GetLastError() };
         if err != ERROR_INSUFFICIENT_BUFFER && needed == 0 {
-            return Err(CloakError::Os("DeviceIoControl(get size)", err.0));
+            return Err(CloakError::Os("DeviceIoControl（获取大小）", err.0));
         }
     }
     if needed == 0 {
@@ -184,7 +184,7 @@ fn ioctl_get_multi_sz(handle: HANDLE, code: u32) -> Result<Vec<String>, CloakErr
             None,
         )
     }
-    .map_err(|e| CloakError::Win32("DeviceIoControl(get list)", e.code().0 as u32))?;
+    .map_err(|e| CloakError::Win32("DeviceIoControl（获取列表）", e.code().0 as u32))?;
     let valid_u16 = (returned as usize / 2).min(buf.len());
     Ok(decode_multi_sz(&buf[..valid_u16]))
 }
@@ -204,7 +204,7 @@ fn ioctl_set_multi_sz(handle: HANDLE, code: u32, items: &[String]) -> Result<(),
             None,
         )
     }
-    .map_err(|e| CloakError::Win32("DeviceIoControl(set list)", e.code().0 as u32))?;
+    .map_err(|e| CloakError::Win32("DeviceIoControl（设置列表）", e.code().0 as u32))?;
     Ok(())
 }
 
@@ -223,7 +223,7 @@ fn ioctl_get_bool(handle: HANDLE, code: u32) -> Result<bool, CloakError> {
             None,
         )
     }
-    .map_err(|e| CloakError::Win32("DeviceIoControl(get bool)", e.code().0 as u32))?;
+    .map_err(|e| CloakError::Win32("DeviceIoControl（获取状态）", e.code().0 as u32))?;
     Ok(val != 0)
 }
 
@@ -242,7 +242,7 @@ fn ioctl_set_bool(handle: HANDLE, code: u32, value: bool) -> Result<(), CloakErr
             None,
         )
     }
-    .map_err(|e| CloakError::Win32("DeviceIoControl(set bool)", e.code().0 as u32))?;
+    .map_err(|e| CloakError::Win32("DeviceIoControl（设置状态）", e.code().0 as u32))?;
     Ok(())
 }
 

@@ -51,7 +51,7 @@ impl UsbipDualSenseTarget {
     pub fn spawn(config: VirtualDualSenseConfig) -> Result<Self, String> {
         if !is_usbip_win2_installed() {
             return Err(
-                "usbip-win2 is not installed; install vadimgrn/usbip-win2 to enable Virtual DualSense"
+                "未安装 usbip-win2；请安装 vadimgrn/usbip-win2 以启用虚拟 DualSense"
                     .to_string(),
             );
         }

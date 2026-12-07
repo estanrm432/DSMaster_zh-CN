@@ -15,12 +15,12 @@ pub use hotplug::{HotPlugEvent, HotPlugMonitor};
 
 #[derive(Debug, Error)]
 pub enum HidError {
-    #[error("Win32 API {0} failed with HRESULT/code 0x{1:08X}")]
+    #[error("Win32 API {0} 调用失败，HRESULT/错误码 0x{1:08X}")]
     Win32(&'static str, u32),
-    #[error("OS error in {0}: code {1}")]
+    #[error("{0} 中的系统错误：代码 {1}")]
     Os(&'static str, u32),
-    #[error("CfgMgr32 {0} failed with CONFIGRET 0x{1:08X}")]
+    #[error("CfgMgr32 {0} 调用失败，CONFIGRET 0x{1:08X}")]
     ConfigManager(&'static str, u32),
-    #[error("HID report size out of bounds (input={input}, output={output})")]
+    #[error("HID 报告长度越界（input={input}，output={output}）")]
     ReportSizeOutOfBounds { input: usize, output: usize },
 }

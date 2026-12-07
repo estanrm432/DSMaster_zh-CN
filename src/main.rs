@@ -71,7 +71,7 @@ fn main() {
 
         let engine_res = engine_opt
             .take()
-            .unwrap_or_else(|| Err("Engine already initialized".to_owned()));
+            .unwrap_or_else(|| Err("引擎已初始化".to_owned()));
 
         let _ = cx.open_window(options, move |window, cx| {
             let raw_hwnd = HasWindowHandle::window_handle(window)

@@ -194,10 +194,10 @@ fn sanitize_filename(name: &str) -> String {
 
 fn installer_download_path(filename: &str) -> Result<PathBuf, String> {
     let dir = std::env::temp_dir().join("DSMaster").join("installers");
-    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create temp installer dir: {e}"))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("创建临时安装程序目录失败：{e}"))?;
     let clean = sanitize_filename(filename);
     if clean.is_empty() {
-        return Err("Invalid installer filename".to_owned());
+        return Err("安装程序文件名无效".to_owned());
     }
     Ok(dir.join(clean))
 }
@@ -205,7 +205,7 @@ fn installer_download_path(filename: &str) -> Result<PathBuf, String> {
 fn download_file(url: &str, dest: &Path) -> Result<(), String> {
     let dest_str = dest
         .to_str()
-        .ok_or_else(|| "Invalid temporary installer path".to_owned())?;
+        .ok_or_else(|| "临时安装程序路径无效".to_owned())?;
     let out = Command::new("curl.exe")
         .args([
             "-fsSL",
@@ -223,31 +223,31 @@ fn download_file(url: &str, dest: &Path) -> Result<(), String> {
         ])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
-        .map_err(|e| format!("Failed to invoke curl.exe: {e}"))?;
+        .map_err(|e| format!("调用 curl.exe 失败：{e}"))?;
 
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         return Err(if stderr.is_empty() {
-            format!("Download failed (exit {:?})", out.status.code())
+            format!("下载失败（退出码 {:?}）", out.status.code())
         } else {
-            format!("Download failed: {stderr}")
+            format!("下载失败：{stderr}")
         });
     }
     Ok(())
 }
 
 fn validate_installer_file(path: &Path) -> Result<(), String> {
-    let meta = fs::metadata(path).map_err(|e| format!("Downloaded file unreadable: {e}"))?;
+    let meta = fs::metadata(path).map_err(|e| format!("下载的文件无法读取：{e}"))?;
     if meta.len() < MIN_INSTALLER_BYTES {
         let _ = fs::remove_file(path);
-        return Err("Downloaded installer is unexpectedly small or incomplete".to_owned());
+        return Err("下载的安装程序异常小或不完整".to_owned());
     }
-    let header = fs::read(path).map_err(|e| format!("Failed to read installer header: {e}"))?;
+    let header = fs::read(path).map_err(|e| format!("读取安装程序文件头失败：{e}"))?;
     let is_exe = header.starts_with(b"MZ");
     let is_msi = header.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
     if !is_exe && !is_msi {
         let _ = fs::remove_file(path);
-        return Err("Downloaded file is not a valid Windows installer".to_owned());
+        return Err("下载的文件不是有效的 Windows 安装程序".to_owned());
     }
     Ok(())
 }
@@ -273,7 +273,7 @@ fn launch_and_wait_installer(path: &Path) -> Result<(), String> {
     // SAFETY: `sei` points to valid NUL-terminated UTF-16 buffers for the duration of the call.
     unsafe {
         ShellExecuteExW(&mut sei)
-            .map_err(|e| format!("Installer was canceled or could not start ({e})"))?;
+            .map_err(|e| format!("安装程序被取消或无法启动（{e}）"))?;
         if !sei.hProcess.is_invalid() && sei.hProcess != HANDLE::default() {
             let _ = WaitForSingleObject(sei.hProcess, INFINITE);
             let _ = CloseHandle(sei.hProcess);

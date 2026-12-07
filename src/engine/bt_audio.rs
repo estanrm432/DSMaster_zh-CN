@@ -456,7 +456,7 @@ unsafe fn parse_wave_format(pwfx: *const WAVEFORMATEX) -> Result<(u32, usize, Sa
     let bits = wfx.wBitsPerSample;
 
     if channels == 0 || rate == 0 {
-        return Err("Invalid WASAPI mix format (0 channels or rate)".to_owned());
+        return Err("WASAPI 混音格式无效（声道或采样率为 0）".to_owned());
     }
 
     let fmt = if tag == WAVE_FORMAT_IEEE_FLOAT && bits == 32 {
@@ -471,10 +471,10 @@ unsafe fn parse_wave_format(pwfx: *const WAVEFORMATEX) -> Result<(u32, usize, Sa
         } else if sub == KSDATAFORMAT_SUBTYPE_PCM && bits == 16 {
             SampleFormat::Int16
         } else {
-            return Err(format!("Unsupported WASAPI extensible format ({bits}-bit)"));
+            return Err(format!("不支持的 WASAPI 扩展格式（{bits} 位）"));
         }
     } else {
-        return Err(format!("Unsupported WASAPI format tag 0x{tag:04X} ({bits}-bit)"));
+        return Err(format!("不支持的 WASAPI 格式标签 0x{tag:04X}（{bits} 位）"));
     };
 
     Ok((rate, channels, fmt))

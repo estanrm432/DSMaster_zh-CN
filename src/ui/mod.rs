@@ -79,7 +79,7 @@ fn override_toggle_with_label(enabled: bool, switch: impl IntoElement) -> Div {
                 .text_xs()
                 .text_color(color(TEXT_MUTED))
                 .whitespace_nowrap()
-                .child("Passthrough"),
+                .child("直通"),
         );
     }
     row.child(switch)
@@ -135,7 +135,7 @@ pub struct WindowControlState {
 }
 
 const RGB_SWATCHES: [(&str, [u8; 3]); 8] = [
-    ("Off", [0, 0, 0]),
+    ("关闭", [0, 0, 0]),
     ("Cobalt", [0, 102, 255]),
     ("Ice", [210, 224, 240]),
     ("Cyan", [0, 212, 255]),
@@ -146,7 +146,7 @@ const RGB_SWATCHES: [(&str, [u8; 3]); 8] = [
 ];
 
 const PLAYER_LED_OPTIONS: [(&str, u8); 5] = [
-    ("Off", 0x00),
+    ("关闭", 0x00),
     ("P1", 0x04),
     ("P2", 0x0A),
     ("P3", 0x15),
@@ -225,23 +225,23 @@ impl ActiveSlider {
 }
 
 const HAIR_TRIGGER_STEPS: [(&str, u8); 4] =
-    [("Full", 255), ("75%", 190), ("50%", 128), ("25%", 64)];
+    [("最大", 255), ("75%", 190), ("50%", 128), ("25%", 64)];
 
 const SENSITIVITY_STEPS: [(&str, f32); 4] =
     [("0.5x", 0.5), ("1.0x", 1.0), ("1.5x", 1.5), ("2.0x", 2.0)];
 
 fn trigger_preset_desc(preset: TriggerPreset) -> &'static str {
     match preset {
-        TriggerPreset::Off => "No motorized resistance",
-        TriggerPreset::Soft => "Light continuous spring tension",
-        TriggerPreset::Rigid => "Firm continuous spring tension",
-        TriggerPreset::Weapon => "Crisp snap-break wall halfway down",
-        TriggerPreset::Bow => "Progressive draw tension with string snap-back",
-        TriggerPreset::Slope => "Smoothly ramping resistance across travel",
-        TriggerPreset::Pulse => "Rapid rhythmic vibration feedback",
-        TriggerPreset::Machine => "Dual-amplitude automatic weapon cycling",
-        TriggerPreset::Galloping => "Rhythmic dual-pulse galloping cadence",
-        TriggerPreset::Custom => "Custom adaptive trigger parameters",
+        TriggerPreset::Off => "无马达阻力",
+        TriggerPreset::Soft => "持续轻微的弹簧张力",
+        TriggerPreset::Rigid => "持续紧实的弹簧张力",
+        TriggerPreset::Weapon => "行程过半处有干脆的断层",
+        TriggerPreset::Bow => "渐进式拉弓张力，末端回弹",
+        TriggerPreset::Slope => "阻力随行程平滑递增",
+        TriggerPreset::Pulse => "快速有节奏的振动反馈",
+        TriggerPreset::Machine => "双振幅自动连发循环",
+        TriggerPreset::Galloping => "有节奏的双脉冲疾驰节拍",
+        TriggerPreset::Custom => "自定义自适应扳机参数",
     }
 }
 
@@ -282,10 +282,10 @@ fn format_connected_notification_body(
     };
     let pct = battery_percent.min(100);
     match battery_status {
-        BatteryStatus::Discharging => format!("{tr} · Battery {pct}%"),
-        BatteryStatus::Charging => format!("{tr} · Battery {pct}% (Charging)"),
-        BatteryStatus::Full => format!("{tr} · Battery 100% (Full)"),
-        BatteryStatus::TempOrVoltageError => format!("{tr} · Battery error"),
+        BatteryStatus::Discharging => format!("{tr} · 电量 {pct}%"),
+        BatteryStatus::Charging => format!("{tr} · 电量 {pct}%（充电中）"),
+        BatteryStatus::Full => format!("{tr} · 电量 100%（已充满）"),
+        BatteryStatus::TempOrVoltageError => format!("{tr} · 电量异常"),
         BatteryStatus::Unknown => tr.to_owned(),
     }
 }
@@ -554,7 +554,7 @@ impl DsMasterView {
         self.recording_hotkey = None;
         match res {
             Err(()) => {
-                self.set_status_notice("Hotkey recording cancelled", Some(NOTICE_TTL));
+                self.set_status_notice("快捷键录制已取消", Some(NOTICE_TTL));
                 true
             }
             Ok((vk, modifiers)) => {
@@ -575,7 +575,7 @@ impl DsMasterView {
                         );
                         self.commit_config(cx);
                         self.set_status_notice(
-                            format!("Bound {} → {label}", src.label()),
+                            format!("已绑定 {} → {label}", src.label()),
                             Some(NOTICE_TTL),
                         );
                     }
@@ -598,12 +598,12 @@ impl DsMasterView {
                                 .set(src, ButtonAction::Macro { steps, len: len as u8 });
                             self.commit_config(cx);
                             self.set_status_notice(
-                                format!("Added macro step {len}: {label} to {}", src.label()),
+                                format!("宏步骤 {len}：{label} 已添加到 {}", src.label()),
                                 Some(NOTICE_TTL),
                             );
                         } else {
                             self.set_status_notice(
-                                "Macro is full (max 8 steps)",
+                                "宏已满（最多 8 步）",
                                 Some(NOTICE_ERROR_TTL),
                             );
                         }
@@ -743,7 +743,7 @@ impl DsMasterView {
                             snap.battery_percent,
                             snap.battery_status,
                         );
-                        tray.show_notification(format!("{model} Connected"), body, false);
+                        tray.show_notification(format!("{model} 已连接"), body, false);
                     }
                 }
             }
@@ -785,7 +785,7 @@ impl DsMasterView {
                         Transport::Usb => "USB",
                         Transport::Bluetooth => "Bluetooth",
                     };
-                    tray.show_notification(format!("{model} Disconnected"), tr, false);
+                    tray.show_notification(format!("{model} 未连接"), tr, false);
                 }
             }
         }
@@ -838,8 +838,8 @@ impl DsMasterView {
                             "DualSense"
                         };
                         tray.show_notification(
-                            format!("{model} Low Battery ({}%)", snap.battery_percent),
-                            "Connect USB to charge your controller",
+                            format!("{model} 电量低（{}%）", snap.battery_percent),
+                            "连接 USB 为手柄充电",
                             true,
                         );
                     }
@@ -879,7 +879,7 @@ impl DsMasterView {
             engine.apply_config(&self.config);
         }
         if let Err(err) = save_config(&self.config) {
-            self.set_status_notice(format!("Failed to save config: {err}"), Some(NOTICE_ERROR_TTL));
+            self.set_status_notice(format!("保存配置失败：{err}"), Some(NOTICE_ERROR_TTL));
         }
         self.sync_tray_state();
         cx.notify();
@@ -891,14 +891,14 @@ impl DsMasterView {
         match mode {
             EmulationMode::DualSense if !self.vds_available => {
                 self.set_status_notice(
-                    "usbip-win2 not detected — install vadimgrn/usbip-win2 for Virtual DualSense",
+                    "未检测到 usbip-win2 —— 安装 vadimgrn/usbip-win2 以启用虚拟 DualSense",
                     Some(NOTICE_ERROR_TTL),
                 );
                 cx.notify();
             }
             EmulationMode::Xbox360 | EmulationMode::DualShock4 if !self.vigem_available => {
                 self.set_status_notice(
-                    "ViGEmBus not detected — install Nefarius ViGEmBus",
+                    "未检测到 ViGEmBus —— 请安装 Nefarius ViGEmBus",
                     Some(NOTICE_ERROR_TTL),
                 );
                 cx.notify();
@@ -909,7 +909,7 @@ impl DsMasterView {
 
     fn toggle_cloak(&mut self, cx: &mut Context<Self>) {
         if !self.hidhide_available {
-            self.set_status_notice("HidHide driver is not installed", Some(NOTICE_ERROR_TTL));
+            self.set_status_notice("未安装 HidHide 驱动", Some(NOTICE_ERROR_TTL));
             cx.notify();
             return;
         }
@@ -922,7 +922,7 @@ impl DsMasterView {
                     let _ = save_config(&self.config);
                 }
                 Err(e) => {
-                    self.set_status_notice(format!("HidHide error: {e}"), Some(NOTICE_ERROR_TTL));
+                    self.set_status_notice(format!("HidHide 错误：{e}"), Some(NOTICE_ERROR_TTL));
                 }
             }
         }
@@ -1068,7 +1068,7 @@ impl DsMasterView {
         }
         self.driver_install = Some(DriverInstallJob::spawn(kind));
         self.last_install_phase = Some(DriverInstallPhase::Downloading);
-        self.set_status_notice(format!("Downloading {} installer...", kind.display_name()), None);
+        self.set_status_notice(format!("正在下载 {} 安装程序…", kind.display_name()), None);
         cx.notify();
     }
 
@@ -1086,11 +1086,11 @@ impl DsMasterView {
         match phase {
             DriverInstallPhase::Downloading => {
                 self.last_install_phase = Some(DriverInstallPhase::Downloading);
-                self.set_status_notice(format!("Downloading {name} installer..."), None);
+                self.set_status_notice(format!("正在下载 {name} 安装程序…"), None);
             }
             DriverInstallPhase::RunningInstaller => {
                 self.last_install_phase = Some(DriverInstallPhase::RunningInstaller);
-                self.set_status_notice(format!("Running {name} installer..."), None);
+                self.set_status_notice(format!("正在运行 {name} 安装程序…"), None);
             }
             DriverInstallPhase::Finished(res) => {
                 self.driver_install = None;
@@ -1107,21 +1107,21 @@ impl DsMasterView {
                         if kind == DriverKind::VigemBus && !was_vigem {
                             (
                                 format!(
-                                    "{name} installed — restart DSMaster to enable Xbox 360 / DS4"
+                                    "{name} 安装完成 —— 重启 DSMaster 以启用 Xbox 360 / DS4"
                                 ),
                                 NOTICE_ERROR_TTL,
                             )
                         } else {
-                            (format!("{name} installed"), NOTICE_TTL)
+                            (format!("{name} 安装完成"), NOTICE_TTL)
                         }
                     }
                     Ok(()) => (
                         format!(
-                            "{name} installer closed — click Recheck or reboot if prompted"
+                            "{name} 安装程序已关闭 —— 请点击重新检查，或按提示重启"
                         ),
                         NOTICE_ERROR_TTL,
                     ),
-                    Err(err) => (format!("{name} install failed: {err}"), NOTICE_ERROR_TTL),
+                    Err(err) => (format!("{name} 安装失败：{err}"), NOTICE_ERROR_TTL),
                 };
                 self.set_status_notice(msg, Some(ttl));
                 self.sync_tray_state();
@@ -1137,7 +1137,7 @@ impl DsMasterView {
         self.update_check = Some(UpdateCheckJob::spawn());
         self.update_check_manual = manual;
         if manual {
-            self.update_status_text = Some("Checking GitHub Releases…".to_owned());
+            self.update_status_text = Some("正在检查 GitHub Releases…".to_owned());
         }
         cx.notify();
     }
@@ -1165,17 +1165,17 @@ impl DsMasterView {
                 }
                 let ver = rel.version.clone();
                 self.available_update = Some(rel);
-                self.update_status_text = Some(format!("DSMaster v{ver} is available"));
+                self.update_status_text = Some(format!("DSMaster v{ver} 已发布"));
                 if manual {
-                    self.set_status_notice(format!("Update available: v{ver}"), Some(NOTICE_TTL));
+                    self.set_status_notice(format!("有可用更新：v{ver}"), Some(NOTICE_TTL));
                 }
             }
             UpdateCheckOutcome::UpToDate => {
                 self.available_update = None;
-                self.update_status_text = Some("Up to date".to_owned());
+                self.update_status_text = Some("已是最新".to_owned());
                 if manual {
                     self.set_status_notice(
-                        format!("DSMaster v{CURRENT_VERSION} is up to date"),
+                        format!("DSMaster v{CURRENT_VERSION} 已是最新"),
                         Some(NOTICE_TTL),
                     );
                 }
@@ -1200,8 +1200,8 @@ impl DsMasterView {
         let ver = release.version.clone();
         self.update_install = Some(UpdateInstallJob::spawn(release));
         self.last_update_phase = Some(UpdateInstallPhase::Downloading);
-        self.update_status_text = Some(format!("Downloading DSMaster v{ver}…"));
-        self.set_status_notice(format!("Downloading DSMaster v{ver}..."), None);
+        self.update_status_text = Some(format!("正在下载 DSMaster v{ver}…"));
+        self.set_status_notice(format!("正在下载 DSMaster v{ver}…"), None);
         cx.notify();
     }
 
@@ -1218,18 +1218,18 @@ impl DsMasterView {
         match phase {
             UpdateInstallPhase::Downloading => {
                 self.last_update_phase = Some(UpdateInstallPhase::Downloading);
-                self.update_status_text = Some(format!("Downloading DSMaster v{ver}…"));
-                self.set_status_notice(format!("Downloading DSMaster v{ver}..."), None);
+                self.update_status_text = Some(format!("正在下载 DSMaster v{ver}…"));
+                self.set_status_notice(format!("正在下载 DSMaster v{ver}…"), None);
             }
             UpdateInstallPhase::Verifying => {
                 self.last_update_phase = Some(UpdateInstallPhase::Verifying);
-                self.update_status_text = Some(format!("Verifying SHA-256 checksum for v{ver}…"));
-                self.set_status_notice(format!("Verifying DSMaster v{ver} checksum..."), None);
+                self.update_status_text = Some(format!("正在校验 v{ver} 的 SHA-256 校验和…"));
+                self.set_status_notice(format!("正在校验 DSMaster v{ver} 校验和…"), None);
             }
             UpdateInstallPhase::Extracting => {
                 self.last_update_phase = Some(UpdateInstallPhase::Extracting);
-                self.update_status_text = Some(format!("Extracting DSMaster v{ver}…"));
-                self.set_status_notice(format!("Extracting DSMaster v{ver}..."), None);
+                self.update_status_text = Some(format!("正在解压 DSMaster v{ver}…"));
+                self.set_status_notice(format!("正在解压 DSMaster v{ver}…"), None);
             }
             UpdateInstallPhase::ReadyToRestart(prepared) => {
                 self.update_install = None;
@@ -1249,7 +1249,7 @@ impl DsMasterView {
                     Err(err) => {
                         self.update_status_text = Some(err.clone());
                         self.set_status_notice(
-                            format!("Update failed: {err}"),
+                            format!("更新失败：{err}"),
                             Some(NOTICE_ERROR_TTL),
                         );
                     }
@@ -1259,7 +1259,7 @@ impl DsMasterView {
                 self.update_install = None;
                 self.last_update_phase = None;
                 self.update_status_text = Some(err.clone());
-                self.set_status_notice(format!("Update failed: {err}"), Some(NOTICE_ERROR_TTL));
+                self.set_status_notice(format!("更新失败：{err}"), Some(NOTICE_ERROR_TTL));
             }
         }
         true
@@ -1267,11 +1267,11 @@ impl DsMasterView {
 
     fn update_install_label(&self) -> Option<&'static str> {
         self.update_install.as_ref().map(|job| match job.phase() {
-            UpdateInstallPhase::Downloading => "Downloading…",
-            UpdateInstallPhase::Verifying => "Verifying…",
-            UpdateInstallPhase::Extracting => "Extracting…",
-            UpdateInstallPhase::ReadyToRestart(_) => "Restarting…",
-            UpdateInstallPhase::Failed(_) => "Failed",
+            UpdateInstallPhase::Downloading => "下载中…",
+            UpdateInstallPhase::Verifying => "校验中…",
+            UpdateInstallPhase::Extracting => "解压中…",
+            UpdateInstallPhase::ReadyToRestart(_) => "重启中…",
+            UpdateInstallPhase::Failed(_) => "失败",
         })
     }
 
@@ -1321,7 +1321,7 @@ impl DsMasterView {
                     s.bg(color(ACCENT_SOLID_HOVER))
                         .border_color(color(ACCENT_SOLID_HOVER))
                 })
-                .child("Update & restart")
+                .child("更新并重启")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.start_update_install(cx);
                 }))
@@ -1334,7 +1334,7 @@ impl DsMasterView {
             .gap_2()
             .flex_shrink_0()
             .child(
-                subtle_button("upd-banner-notes", "Release notes").on_click(cx.listener(
+                subtle_button("upd-banner-notes", "更新日志").on_click(cx.listener(
                     move |this, _, _, cx| {
                         if let Err(err) = open_release_url(&release_url) {
                             this.set_status_notice(err, Some(NOTICE_ERROR_TTL));
@@ -1347,7 +1347,7 @@ impl DsMasterView {
 
         if active_phase.is_none() {
             actions = actions.child(
-                subtle_button("upd-banner-later", "Later").on_click(cx.listener(
+                subtle_button("upd-banner-later", "稍后").on_click(cx.listener(
                     |this, _, _, cx| {
                         this.update_banner_dismissed = true;
                         cx.notify();
@@ -1391,14 +1391,14 @@ impl DsMasterView {
                                         .text_sm()
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(color(TEXT))
-                                        .child(format!("DSMaster v{ver} is available")),
+                                        .child(format!("DSMaster v{ver} 已发布")),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
                                         .text_color(color(TEXT_MUTED))
                                         .child(format!(
-                                            "Installed: v{CURRENT_VERSION} · Verified via GitHub Releases SHA-256"
+                                            "已安装：v{CURRENT_VERSION} · 已通过 GitHub Releases SHA-256 校验"
                                         )),
                                 ),
                         ),
@@ -1629,11 +1629,11 @@ impl DsMasterView {
             .config
             .profiles
             .iter()
-            .any(|p| p.name == format!("Profile {n}"))
+            .any(|p| p.name == format!("配置文件 {n}"))
         {
             n += 1;
         }
-        let name = format!("Profile {n}");
+        let name = format!("配置文件 {n}");
         let settings = self.config.active_settings();
         self.config.profiles.push(NamedProfile {
             name: name.clone(),
@@ -1787,7 +1787,7 @@ impl DsMasterView {
             if !self.handles.is_empty()
                 && is_low_battery_alert(&self.config.active_settings(), s.battery_percent, s.battery_status)
             {
-                Some(format!("Low battery: {}%", s.battery_percent))
+                Some(format!("电量低：{}%", s.battery_percent))
             } else {
                 None
             }
@@ -1918,11 +1918,11 @@ impl DsMasterView {
         let mut left_group = div().flex().items_center().gap_3().min_w(px(0.0));
 
         let subtitle_text = if let Some(exe) = linked_exe {
-            format!("Auto: {exe}")
+            format!("自动：{exe}")
         } else if self.config.profiles.len() == 1 {
-            "1 profile".to_owned()
+            "1 个配置文件".to_owned()
         } else {
-            format!("{} profiles", self.config.profiles.len())
+            format!("{} 个配置文件", self.config.profiles.len())
         };
         let prof_sub = div()
             .text_xs()
@@ -1936,7 +1936,7 @@ impl DsMasterView {
             .items_center()
             .gap_3()
             .cursor_pointer()
-            .tooltip(text_tooltip("Open profiles"))
+            .tooltip(text_tooltip("打开配置文件"))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.page = ActivePage::Profiles;
                 cx.notify();
@@ -1986,7 +1986,7 @@ impl DsMasterView {
                     .flex_shrink_0()
                     .cursor_pointer()
                     .hover(|s| s.bg(color(SURFACE_HOVER)).border_color(color(BORDER_STRONG)))
-                    .tooltip(text_tooltip("Switch to next profile"))
+                    .tooltip(text_tooltip("切换到下一个配置文件"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.cycle_next_profile(cx);
                     }))
@@ -2007,7 +2007,7 @@ impl DsMasterView {
             .child(
                 segmented_button(
                     "top-emu-none",
-                    "Passthrough",
+                    "直通",
                     profile.emulation == EmulationMode::None,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -2041,9 +2041,9 @@ impl DsMasterView {
                     profile.emulation == EmulationMode::DualSense,
                 )
                 .tooltip(text_tooltip(if self.vds_available {
-                    "Emulate a virtual USB DualSense via usbip-win2"
+                    "通过 usbip-win2 模拟虚拟 USB DualSense"
                 } else {
-                    "Requires user-installed usbip-win2 driver (vadimgrn/usbip-win2)"
+                    "需要用户自行安装 usbip-win2 驱动（vadimgrn/usbip-win2）"
                 }))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.set_emulation_mode(EmulationMode::DualSense, cx);
@@ -2067,14 +2067,14 @@ impl DsMasterView {
                     .text_size(px(13.0))
                     .text_color(color(if cloak_on { TEXT } else { TEXT_SECONDARY }))
                     .whitespace_nowrap()
-                    .child("Cloak"),
+                    .child("隐藏"),
             )
             .child(
                 toggle_switch("top-cloak-sw", cloak_on)
                     .tooltip(text_tooltip(if cloak_on {
-                        "Physical DualSense hidden via HidHide — click to uncloak"
+                        "物理 DualSense 已通过 HidHide 隐藏 —— 点击取消隐藏"
                     } else {
-                        "Hide physical DualSense via HidHide to prevent double input"
+                        "通过 HidHide 隐藏物理 DualSense，避免双重输入"
                     }))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.toggle_cloak(cx);
@@ -2115,7 +2115,7 @@ impl DsMasterView {
                     .border_1()
                     .border_color(color(BORDER))
                     .child(
-                        segmented_button("stage-out", "Processed", !self.show_raw_sticks).on_click(
+                        segmented_button("stage-out", "处理后", !self.show_raw_sticks).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.show_raw_sticks = false;
                                 cx.notify();
@@ -2123,7 +2123,7 @@ impl DsMasterView {
                         ),
                     )
                     .child(
-                        segmented_button("stage-raw", "Raw input", self.show_raw_sticks).on_click(
+                        segmented_button("stage-raw", "原始输入", self.show_raw_sticks).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.show_raw_sticks = true;
                                 cx.notify();
@@ -2191,7 +2191,7 @@ impl DsMasterView {
                     .rounded(px(8.0))
                     .cursor_pointer()
                     .hover(|s| s.bg(color_alpha(TEXT, 0x12)))
-                    .tooltip(text_tooltip("Triggers & haptics"))
+                    .tooltip(text_tooltip("扳机与触觉反馈"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.page = ActivePage::Triggers;
                         cx.notify();
@@ -2208,7 +2208,7 @@ impl DsMasterView {
                     .rounded(px(8.0))
                     .cursor_pointer()
                     .hover(|s| s.bg(color_alpha(TEXT, 0x12)))
-                    .tooltip(text_tooltip("Triggers & haptics"))
+                    .tooltip(text_tooltip("扳机与触觉反馈"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.page = ActivePage::Triggers;
                         cx.notify();
@@ -2225,7 +2225,7 @@ impl DsMasterView {
                     .rounded(px(8.0))
                     .cursor_pointer()
                     .hover(|s| s.bg(color_alpha(TEXT, 0x12)))
-                    .tooltip(text_tooltip("Lighting & LEDs"))
+                    .tooltip(text_tooltip("灯光与指示灯"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.page = ActivePage::Lighting;
                         cx.notify();
@@ -2242,7 +2242,7 @@ impl DsMasterView {
                     .rounded(px(8.0))
                     .cursor_pointer()
                     .hover(|s| s.bg(color_alpha(TEXT, 0x12)))
-                    .tooltip(text_tooltip("Sticks & curves"))
+                    .tooltip(text_tooltip("摇杆与曲线"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.page = ActivePage::Sticks;
                         cx.notify();
@@ -2259,7 +2259,7 @@ impl DsMasterView {
                     .rounded(px(8.0))
                     .cursor_pointer()
                     .hover(|s| s.bg(color_alpha(TEXT, 0x12)))
-                    .tooltip(text_tooltip("Motion & remap"))
+                    .tooltip(text_tooltip("体感与重映射"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.page = ActivePage::MotionRemap;
                         cx.notify();
@@ -2276,7 +2276,7 @@ impl DsMasterView {
                     .rounded(px(8.0))
                     .cursor_pointer()
                     .hover(|s| s.bg(color_alpha(TEXT, 0x12)))
-                    .tooltip(text_tooltip("Motion & remap"))
+                    .tooltip(text_tooltip("体感与重映射"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.page = ActivePage::MotionRemap;
                         cx.notify();
@@ -2307,7 +2307,7 @@ impl DsMasterView {
                     div()
                         .text_size(px(13.0))
                         .text_color(color(TEXT_MUTED))
-                        .child("Select a zone to configure"),
+                        .child("选择一个区域进行配置"),
                 )
                 .child(
                     div()
@@ -2327,7 +2327,7 @@ impl DsMasterView {
                     div()
                         .text_size(px(13.0))
                         .text_color(color(TEXT_MUTED))
-                        .child("Connect a DualSense over USB or Bluetooth"),
+                        .child("通过 USB 或蓝牙连接 DualSense"),
                 )
         };
 
@@ -2474,7 +2474,7 @@ impl DsMasterView {
                 (profile.triggers.hair_trigger as f32 * 100.0 / 255.0).round() as u32
             )
         } else {
-            "Full".to_owned()
+            "完整".to_owned()
         };
 
         let triggers_card = div()
@@ -2506,7 +2506,7 @@ impl DsMasterView {
                                     .text_base()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(color(TEXT))
-                                    .child("Adaptive triggers"),
+                                    .child("自适应扳机"),
                             )
                             .child(override_toggle_with_label(
                                 profile.override_triggers,
@@ -2528,9 +2528,9 @@ impl DsMasterView {
                                     .text_size(px(13.0))
                                     .text_color(color(TEXT_MUTED))
                                     .child(if profile.override_triggers {
-                                        "Independent motorized resistance on L2 and R2"
+                                        "L2 与 R2 独立马达阻力"
                                     } else {
-                                        "Motors use native controller behavior"
+                                        "马达沿用原生手柄行为"
                                     }),
                             )
                             .child(trigger_dd_row),
@@ -2559,7 +2559,7 @@ impl DsMasterView {
                                         div()
                                             .text_size(px(13.0))
                                             .text_color(color(TEXT_SECONDARY))
-                                            .child("Trigger deadzone"),
+                                            .child("扳机死区"),
                                     )
                                     .child(
                                         div()
@@ -2586,7 +2586,7 @@ impl DsMasterView {
                                         div()
                                             .text_size(px(13.0))
                                             .text_color(color(TEXT_SECONDARY))
-                                            .child("Hair trigger"),
+                                            .child("短行程扳机"),
                                     )
                                     .child(
                                         div()
@@ -2620,8 +2620,8 @@ impl DsMasterView {
                     .pt_3()
                     .border_t_1()
                     .border_color(color(BORDER))
-                    .child(meter_row_with_width("L2 pull", 56.0, s.l2_analog, ACCENT))
-                    .child(meter_row_with_width("R2 pull", 56.0, s.r2_analog, ACCENT)),
+                    .child(meter_row_with_width("L2 行程", 56.0, s.l2_analog, ACCENT))
+                    .child(meter_row_with_width("R2 行程", 56.0, s.r2_analog, ACCENT)),
             );
 
         // Card 2: Lightbar & controls
@@ -2642,7 +2642,7 @@ impl DsMasterView {
                     .border_color(color(if active { TEXT } else { BORDER_STRONG }))
                     .cursor_pointer()
                     .hover(|st| st.border_color(color(TEXT)))
-                    .tooltip(text_tooltip(format!("Lightbar: {name}")))
+                    .tooltip(text_tooltip(format!("灯条：{name}")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let st = this.config.active_settings_mut();
                         st.set_custom_lightbar_rgb(rgb_val);
@@ -2661,11 +2661,11 @@ impl DsMasterView {
         };
         let active_lb_hex = rgb_to_u32(active_lb_rgb);
         let active_lb_label = if !profile.override_lightbar {
-            "Native".to_owned()
+            "原生".to_owned()
         } else if !custom_color_active {
             profile.lightbar_mode.label().to_owned()
         } else if active_lb_hex == 0 {
-            "Off".to_owned()
+            "关闭".to_owned()
         } else {
             format!(
                 "#{:02X}{:02X}{:02X}",
@@ -2731,7 +2731,7 @@ impl DsMasterView {
                     .items_center()
                     .text_size(px(13.0))
                     .text_color(color(TEXT_MUTED))
-                    .child("Mode"),
+                    .child("模式"),
             )
             .child(mode_buttons);
 
@@ -2765,7 +2765,7 @@ impl DsMasterView {
                                     .text_base()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(color(TEXT))
-                                    .child("Lightbar & controls"),
+                                    .child("灯条与控制"),
                             )
                             .child(override_toggle_with_label(
                                 profile.override_lightbar,
@@ -2802,7 +2802,7 @@ impl DsMasterView {
                                                         div()
                                                             .text_size(px(13.0))
                                                             .text_color(color(TEXT_MUTED))
-                                                            .child("Color"),
+                                                            .child("颜色"),
                                                     )
                                                     .child(
                                                         div()
@@ -2836,13 +2836,13 @@ impl DsMasterView {
                                                             .text_color(color(TEXT))
                                                     })
                                                     .tooltip(text_tooltip(
-                                                        "Open full 2D color & RGB picker",
+                                                        "打开完整 2D 取色与 RGB 调色板",
                                                     ))
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.page = ActivePage::Lighting;
                                                         cx.notify();
                                                     }))
-                                                    .child("Custom"),
+                                                    .child("自定义"),
                                             ),
                                     )
                                     .child(swatch_chips)
@@ -2869,7 +2869,7 @@ impl DsMasterView {
                                 div()
                                     .text_sm()
                                     .text_color(color(TEXT_SECONDARY))
-                                    .child("Touchpad mouse"),
+                                    .child("触摸板鼠标"),
                             )
                             .child(
                                 toggle_switch("qs-tpmouse", profile.touchpad_mouse).on_click(
@@ -2891,7 +2891,7 @@ impl DsMasterView {
                                 div()
                                     .text_sm()
                                     .text_color(color(TEXT_SECONDARY))
-                                    .child("Gyro aim"),
+                                    .child("陀螺仪瞄准"),
                             )
                             .child(
                                 toggle_switch("qs-gyro-sw", gyro_on).on_click(cx.listener(
@@ -2913,14 +2913,14 @@ impl DsMasterView {
         let scan_label = if connected {
             format!("{:.0} Hz", s.polling_hz)
         } else {
-            "Idle".to_owned()
+            "空闲".to_owned()
         };
         let interval_label = if connected && s.polling_hz > 0.5 {
-            format!("{:.1} ms interval", 1000.0 / s.polling_hz)
+            format!("{:.1} ms 间隔", 1000.0 / s.polling_hz)
         } else if connected {
-            "Measuring…".to_owned()
+            "测量中…".to_owned()
         } else {
-            "Waiting for HID".to_owned()
+            "等待 HID".to_owned()
         };
         let scan_val_el = div()
             .text_size(px(24.0))
@@ -2943,7 +2943,7 @@ impl DsMasterView {
             profile.emulation
         };
         let emu_str = match active_emu {
-            EmulationMode::None => "Passthrough",
+            EmulationMode::None => "直通",
             EmulationMode::Xbox360 => "Xbox 360",
             EmulationMode::DualShock4 => "DualShock 4",
             EmulationMode::DualSense => "DualSense",
@@ -2956,17 +2956,17 @@ impl DsMasterView {
         let audio_str = if !connected {
             "—"
         } else if s.bt_audio_streaming || s.bt_haptics_streaming {
-            "BT streaming"
+            "蓝牙串流"
         } else if s.headphone_connected {
             if s.mic_muted_hw {
-                "Jack · muted"
+                "耳机接口 · 静音"
             } else {
-                "Jack in"
+                "耳机接口已插入"
             }
         } else if s.mic_muted_hw {
-            "Mic muted"
+            "麦克风静音"
         } else {
-            "Internal mic"
+            "内置麦克风"
         };
         let session_str = if connected {
             fmt_hms(s.connected_secs)
@@ -3005,8 +3005,8 @@ impl DsMasterView {
         let (batt_pct, batt_label, batt_col) = if let Some(sn) = snap {
             let pct = sn.battery_percent.min(100);
             let label = match sn.battery_status {
-                BatteryStatus::Charging => format!("{pct}% · Charging"),
-                BatteryStatus::Full => "100% · Full".to_owned(),
+                BatteryStatus::Charging => format!("{pct}% · 充电中"),
+                BatteryStatus::Full => "100% · 已充满".to_owned(),
                 _ => format!("{pct}%"),
             };
             let col = if matches!(sn.battery_status, BatteryStatus::Charging | BatteryStatus::Full)
@@ -3056,7 +3056,7 @@ impl DsMasterView {
                                     .text_base()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(color(TEXT))
-                                    .child("Controller status"),
+                                    .child("手柄状态"),
                             )
                             .child(
                                 div()
@@ -3076,13 +3076,13 @@ impl DsMasterView {
                                             .text_color(color(TEXT))
                                     })
                                     .tooltip(text_tooltip(
-                                        "Open hardware diagnostics & firmware info",
+                                        "打开硬件诊断与固件信息",
                                     ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.page = ActivePage::DeviceInfo;
                                         cx.notify();
                                     }))
-                                    .child("Details"),
+                                    .child("详情"),
                             ),
                     )
                     .child(
@@ -3099,7 +3099,7 @@ impl DsMasterView {
                                         div()
                                             .text_size(px(13.0))
                                             .text_color(color(TEXT_SECONDARY))
-                                            .child("Battery"),
+                                            .child("电量"),
                                     )
                                     .child(batt_val_el),
                             )
@@ -3135,7 +3135,7 @@ impl DsMasterView {
                                         div()
                                             .text_size(px(13.0))
                                             .text_color(color(TEXT_MUTED))
-                                            .child("Polling rate"),
+                                            .child("回报率"),
                                     )
                                     .child(scan_val_el),
                             )
@@ -3151,16 +3151,16 @@ impl DsMasterView {
                                     .flex()
                                     .gap_2()
                                     .child(status_tile(
-                                        "Emulation",
+                                        "模拟",
                                         emu_str.to_owned(),
                                         if connected { TEXT } else { TEXT_MUTED },
                                     ))
                                     .child(status_tile(
-                                        "Cloak",
+                                        "隐藏",
                                         if cloak_on {
-                                            "Protected".to_owned()
+                                            "已保护".to_owned()
                                         } else {
-                                            "Off".to_owned()
+                                            "关闭".to_owned()
                                         },
                                         if cloak_on { SUCCESS } else { TEXT_MUTED },
                                     )),
@@ -3170,12 +3170,12 @@ impl DsMasterView {
                                     .flex()
                                     .gap_2()
                                     .child(status_tile(
-                                        "Audio",
+                                        "音频",
                                         audio_str.to_owned(),
                                         if connected { TEXT } else { TEXT_MUTED },
                                     ))
                                     .child(status_tile(
-                                        "Session",
+                                        "连接时长",
                                         session_str,
                                         if connected { TEXT } else { TEXT_MUTED },
                                     )),
@@ -3187,7 +3187,7 @@ impl DsMasterView {
                     .border_t_1()
                     .border_color(color(BORDER))
                     .child(meter_row_with_width(
-                        "Motors",
+                        "马达",
                         56.0,
                         s.rumble_large.max(s.rumble_small),
                         WARN,
@@ -3205,7 +3205,7 @@ impl DsMasterView {
                     .text_size(px(20.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(color(TEXT))
-                    .child("Overview"),
+                    .child("概览"),
             )
             .child(
                 div()
@@ -3214,9 +3214,9 @@ impl DsMasterView {
                     .gap_3()
                     .child(self.render_raw_output_toggle(cx))
                     .child(
-                        subtle_button("qs-reset-overrides", "Reset overrides")
+                        subtle_button("qs-reset-overrides", "重置覆盖")
                             .tooltip(text_tooltip(
-                                "Leave adaptive triggers and lightbar untouched",
+                                "不修改自适应扳机与灯条",
                             ))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let st = this.config.active_settings_mut();
@@ -3273,7 +3273,7 @@ impl DsMasterView {
         };
 
         let dz_row = self.render_slider_row(
-            "Radial deadzone",
+            "径向死区",
             format!("{}%", (tuning.deadzone * 100.0).round() as u32),
             tuning.deadzone / MAX_STICK_DZ,
             ACCENT,
@@ -3282,7 +3282,7 @@ impl DsMasterView {
         );
 
         let outer_row = self.render_slider_row_range(
-            "Outer deadzone",
+            "外死区",
             format!("{}%", (tuning.outer_deadzone * 100.0).round() as u32),
             tuning.outer_deadzone / MAX_OUTER_DZ,
             "0%",
@@ -3293,7 +3293,7 @@ impl DsMasterView {
         );
 
         let adz_row = self.render_slider_row(
-            "Anti-deadzone",
+            "反死区",
             format!("{}%", (tuning.anti_deadzone * 100.0).round() as u32),
             tuning.anti_deadzone / MAX_STICK_DZ,
             ZONE_SECONDARY,
@@ -3345,7 +3345,7 @@ impl DsMasterView {
 
         section_card_with_action(
             title,
-            subtle_button(SharedString::from(format!("{prefix}-reset")), "Reset").on_click(
+            subtle_button(SharedString::from(format!("{prefix}-reset")), "重置").on_click(
                 cx.listener(move |this, _, _, cx| {
                     let s = this.config.active_settings_mut();
                     if is_left {
@@ -3389,7 +3389,7 @@ impl DsMasterView {
                             div()
                                 .text_size(px(13.0))
                                 .text_color(color(TEXT_SECONDARY))
-                                .child("Deadzone shape"),
+                                .child("死区形状"),
                         )
                         .child(shape_pills),
                 )
@@ -3403,7 +3403,7 @@ impl DsMasterView {
                             div()
                                 .text_size(px(13.0))
                                 .text_color(color(TEXT_SECONDARY))
-                                .child("Axis inversion"),
+                                .child("轴向反转"),
                         )
                         .child(
                             div()
@@ -3413,7 +3413,7 @@ impl DsMasterView {
                                 .child(
                                     pill_button(
                                         SharedString::from(format!("{prefix}-invx")),
-                                        "Invert X",
+                                        "反转 X",
                                         tuning.invert_x,
                                     )
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -3429,7 +3429,7 @@ impl DsMasterView {
                                 .child(
                                     pill_button(
                                         SharedString::from(format!("{prefix}-invy")),
-                                        "Invert Y",
+                                        "反转 Y",
                                         tuning.invert_y,
                                     )
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -3453,7 +3453,7 @@ impl DsMasterView {
                             div()
                                 .text_size(px(13.0))
                                 .text_color(color(TEXT_SECONDARY))
-                                .child("Response curve"),
+                                .child("响应曲线"),
                         )
                         .child(curve_pills),
                 ),
@@ -3467,7 +3467,7 @@ impl DsMasterView {
         let connected = !self.handles.is_empty();
 
         let left_card = self.render_stick_card(
-            "Left thumbstick",
+            "左摇杆",
             "ls",
             profile.left_stick,
             snap.raw_left_stick,
@@ -3477,7 +3477,7 @@ impl DsMasterView {
             cx,
         );
         let right_card = self.render_stick_card(
-            "Right thumbstick",
+            "右摇杆",
             "rs",
             profile.right_stick,
             snap.raw_right_stick,
@@ -3503,7 +3503,7 @@ impl DsMasterView {
                             .text_size(px(20.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(color(TEXT))
-                            .child("Sticks & response curves"),
+                            .child("摇杆与响应曲线"),
                     )
                     .child(
                         div()
@@ -3515,10 +3515,10 @@ impl DsMasterView {
                                 div()
                                     .text_size(px(13.0))
                                     .text_color(color(TEXT_MUTED))
-                                    .child("Blue: deadzone · Silver: anti-deadzone"),
+                                    .child("蓝色：死区 · 银色：反死区"),
                             )
                             .child(
-                                pill_button("st-swap-sticks", "Swap L/R sticks", profile.swap_sticks)
+                                pill_button("st-swap-sticks", "交换左右摇杆", profile.swap_sticks)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let s = this.config.active_settings_mut();
                                         s.swap_sticks = !s.swap_sticks;
@@ -3539,25 +3539,25 @@ impl DsMasterView {
         let l2_preset_lbl = if profile.override_triggers {
             profile.left_trigger_preset.label()
         } else {
-            "Native"
+            "原生"
         };
         let r2_preset_lbl = if profile.override_triggers {
             profile.right_trigger_preset.label()
         } else {
-            "Native"
+            "原生"
         };
 
         let left_trig_tuning = profile.left_trigger_tuning();
         let right_trig_tuning = profile.right_trigger_tuning();
 
-        let travel_card = section_card("Trigger travel & thresholds")
+        let travel_card = section_card("扳机行程与阈值")
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap_6()
                 .child(trigger_travel_gauge(
-                    "L2 trigger",
+                    "L2 扳机",
                     snap.l2_analog,
                     left_trig_tuning.deadzone,
                     left_trig_tuning.hair_trigger,
@@ -3566,7 +3566,7 @@ impl DsMasterView {
                 ))
                 .child(div().w(px(1.0)).h(px(56.0)).bg(color(BORDER)))
                 .child(trigger_travel_gauge(
-                    "R2 trigger",
+                    "R2 扳机",
                     snap.r2_analog,
                     right_trig_tuning.deadzone,
                     right_trig_tuning.hair_trigger,
@@ -3630,16 +3630,16 @@ impl DsMasterView {
         let l2_desc = if profile.override_triggers {
             trigger_preset_desc(profile.left_trigger_preset)
         } else {
-            "Using native L2 resistance"
+            "使用原生 L2 阻力"
         };
         let r2_desc = if profile.override_triggers {
             trigger_preset_desc(profile.right_trigger_preset)
         } else {
-            "Using native R2 resistance"
+            "使用原生 R2 阻力"
         };
 
         let mut adaptive_card = section_card_with_action(
-            "Adaptive trigger actuators",
+            "自适应扳机执行器",
             override_toggle_with_label(
                 profile.override_triggers,
                 toggle_switch("tp-trig-override", profile.override_triggers).on_click(cx.listener(
@@ -3661,7 +3661,7 @@ impl DsMasterView {
                     div()
                         .text_sm()
                         .text_color(color(TEXT_SECONDARY))
-                        .child("Left trigger (L2)"),
+                        .child("左扳机（L2）"),
                 )
                 .child(l2_grid)
                 .child(
@@ -3683,7 +3683,7 @@ impl DsMasterView {
                     div()
                         .text_sm()
                         .text_color(color(TEXT_SECONDARY))
-                        .child("Right trigger (R2)"),
+                        .child("右扳机（R2）"),
                 )
                 .child(r2_grid)
                 .child(
@@ -3746,11 +3746,11 @@ impl DsMasterView {
                     div()
                         .text_sm()
                         .text_color(color(TEXT_SECONDARY))
-                        .child(format!("{side_tag} custom parameters")),
+                        .child(format!("{side_tag} 自定义参数")),
                 )
                 .child(mode_pills)
                 .child(self.render_slider_row_range(
-                    "Start zone",
+                    "起始区域",
                     format!("{}", cfg.start_position),
                     cfg.start_position as f32 / 8.0,
                     "0",
@@ -3760,7 +3760,7 @@ impl DsMasterView {
                     cx,
                 ))
                 .child(self.render_slider_row_range(
-                    "End zone",
+                    "结束区域",
                     format!("{}", cfg.end_position),
                     (cfg.end_position.saturating_sub(1)) as f32 / 8.0,
                     "1",
@@ -3770,7 +3770,7 @@ impl DsMasterView {
                     cx,
                 ))
                 .child(self.render_slider_row_range(
-                    "Strength",
+                    "力度",
                     format!("{}/8", cfg.strength),
                     (cfg.strength.saturating_sub(1)) as f32 / 7.0,
                     "1",
@@ -3780,7 +3780,7 @@ impl DsMasterView {
                     cx,
                 ))
                 .child(self.render_slider_row_range(
-                    "Frequency",
+                    "频率",
                     format!("{} Hz", cfg.frequency),
                     (cfg.frequency.saturating_sub(1)) as f32 / 99.0,
                     "1",
@@ -3809,9 +3809,9 @@ impl DsMasterView {
         let trig_dz_pct = (profile.triggers.deadzone as f32 * 100.0 / 255.0).round() as u32;
         let trig_dz_row = self.render_slider_row(
             if profile.link_triggers {
-                "Trigger deadzone"
+                "扳机死区"
             } else {
-                "L2 deadzone"
+                "L2 死区"
             },
             format!("{trig_dz_pct}%"),
             trig_dz_pct as f32 / MAX_TRIGGER_DZ_PCT,
@@ -3834,7 +3834,7 @@ impl DsMasterView {
         }
 
         let rumble_slider_row = self.render_slider_row_range(
-            "Rumble intensity",
+            "震动强度",
             format!("{}%", (profile.rumble_strength * 100.0).round() as u32),
             profile.rumble_strength,
             "0%",
@@ -3845,7 +3845,7 @@ impl DsMasterView {
         );
 
         let mut tuning_card = section_card_with_action(
-            "Hair trigger & rumble motors",
+            "短行程扳机与震动马达",
             div()
                 .flex()
                 .items_center()
@@ -3854,7 +3854,7 @@ impl DsMasterView {
                     div()
                         .text_size(px(13.0))
                         .text_color(color(TEXT_SECONDARY))
-                        .child("Separate R2 & L2"),
+                        .child("分开设置 R2 与 L2"),
                 )
                 .child(
                     toggle_switch("tp-link-trig", !profile.link_triggers).on_click(cx.listener(
@@ -3879,9 +3879,9 @@ impl DsMasterView {
                             .text_size(px(13.0))
                             .text_color(color(TEXT_SECONDARY))
                             .child(if profile.link_triggers {
-                                "Hair trigger cap"
+                                "短行程扳机上限"
                             } else {
-                                "L2 hair cap"
+                                "L2 短行程上限"
                             }),
                     )
                     .child(hair_pills),
@@ -3891,7 +3891,7 @@ impl DsMasterView {
             let r2_dz_pct =
                 (profile.right_trigger_tuning.deadzone as f32 * 100.0 / 255.0).round() as u32;
             let r2_dz_row = self.render_slider_row(
-                "R2 deadzone",
+                "R2 死区",
                 format!("{r2_dz_pct}%"),
                 r2_dz_pct as f32 / MAX_TRIGGER_DZ_PCT,
                 ACCENT,
@@ -3922,7 +3922,7 @@ impl DsMasterView {
                         div()
                             .text_size(px(13.0))
                             .text_color(color(TEXT_SECONDARY))
-                            .child("R2 hair cap"),
+                            .child("R2 短行程上限"),
                     )
                     .child(r2_hair_pills),
             );
@@ -3937,8 +3937,8 @@ impl DsMasterView {
                 .border_t_1()
                 .border_color(color(BORDER))
                 .child(setting_row(
-                    "Rumble feedback",
-                    "Enable standard in-game controller vibration",
+                    "震动反馈",
+                    "启用游戏内标准手柄震动",
                     toggle_switch("tp-rumble-sw", profile.enable_rumble).on_click(cx.listener(
                         |this, _, _, cx| {
                             let s = this.config.active_settings_mut();
@@ -3958,28 +3958,28 @@ impl DsMasterView {
                             div()
                                 .text_size(px(13.0))
                                 .text_color(color(TEXT_SECONDARY))
-                                .child("Test motors"),
+                                .child("测试马达"),
                         )
                         .child(
                             div()
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(subtle_button("tp-test-left", "Left").on_click(
+                                .child(subtle_button("tp-test-left", "左侧").on_click(
                                     cx.listener(|this, _, _, _| {
                                         if let Some(eng) = &this.engine {
                                             eng.trigger_test_rumble(200, 0, 400);
                                         }
                                     }),
                                 ))
-                                .child(subtle_button("tp-test-right", "Right").on_click(
+                                .child(subtle_button("tp-test-right", "右侧").on_click(
                                     cx.listener(|this, _, _, _| {
                                         if let Some(eng) = &this.engine {
                                             eng.trigger_test_rumble(0, 200, 400);
                                         }
                                     }),
                                 ))
-                                .child(subtle_button("tp-test-both", "Both").on_click(
+                                .child(subtle_button("tp-test-both", "双侧").on_click(
                                     cx.listener(|this, _, _, _| {
                                         if let Some(eng) = &this.engine {
                                             eng.trigger_test_rumble(200, 200, 400);
@@ -3988,8 +3988,8 @@ impl DsMasterView {
                                 )),
                         ),
                 )
-                .child(meter_row("Large motor", snap.rumble_large, WARN))
-                .child(meter_row("Small motor", snap.rumble_small, WARN)),
+                .child(meter_row("大马达", snap.rumble_large, WARN))
+                .child(meter_row("小马达", snap.rumble_small, WARN)),
         );
 
         div()
@@ -4006,7 +4006,7 @@ impl DsMasterView {
                             .text_size(px(20.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(color(TEXT))
-                            .child("Triggers & haptics"),
+                            .child("扳机与触觉反馈"),
                     )
                     .child(self.render_raw_output_toggle(cx)),
             )
@@ -4020,7 +4020,7 @@ impl DsMasterView {
         let snap = self.selected_snapshot().copied().unwrap_or_default();
 
         let mic_gain_row = self.render_slider_row_range(
-            "Microphone gain",
+            "麦克风增益",
             format!("{}%", (profile.bt_mic_gain * 100.0).round() as u32),
             (profile.bt_mic_gain / 2.0).clamp(0.0, 1.0),
             "0%",
@@ -4031,7 +4031,7 @@ impl DsMasterView {
         );
 
         let spk_vol_row = self.render_slider_row_range(
-            "Speaker volume",
+            "扬声器音量",
             format!("{}%", (profile.bt_speaker_volume * 100.0).round() as u32),
             profile.bt_speaker_volume,
             "0%",
@@ -4042,7 +4042,7 @@ impl DsMasterView {
         );
 
         let hap_gain_row = self.render_slider_row_range(
-            "Haptics intensity",
+            "触觉反馈强度",
             format!("{}%", (profile.bt_haptics_gain * 100.0).round() as u32),
             profile.bt_haptics_gain,
             "0%",
@@ -4093,7 +4093,7 @@ impl DsMasterView {
             .as_ref()
             .is_some_and(Engine::is_cloak_enabled);
 
-        let mut virtual_audio_card = section_card("Windows audio device (Speaker & Mic)");
+        let mut virtual_audio_card = section_card("Windows 音频设备（扬声器与麦克风）");
 
         if !self.vds_available {
             virtual_audio_card = virtual_audio_card.child(
@@ -4111,10 +4111,10 @@ impl DsMasterView {
                         div()
                             .text_xs()
                             .text_color(color(TEXT_SECONDARY))
-                            .child("usbip-win2 driver is required to register virtual Windows audio endpoints."),
+                            .child("需要 usbip-win2 驱动才能注册虚拟 Windows 音频端点。"),
                     )
                     .child(
-                        subtle_button("va-open-settings", "Open driver settings").on_click(
+                        subtle_button("va-open-settings", "打开驱动设置").on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.page = ActivePage::Settings;
                                 cx.notify();
@@ -4140,11 +4140,11 @@ impl DsMasterView {
                     div()
                         .text_xs()
                         .text_color(color(WARN))
-                        .child("Enable HidHide cloaking (with a virtual controller) to activate the Bluetooth microphone without triggering Steam ghost inputs."),
+                        .child("启用 HidHide 隐藏（配合虚拟手柄）即可激活蓝牙麦克风，且不会触发 Steam 幽灵输入。"),
                 );
             if can_cloak_now {
                 cloak_warn = cloak_warn.child(
-                    subtle_button("va-enable-cloak", "Enable cloaking").on_click(cx.listener(
+                    subtle_button("va-enable-cloak", "启用隐藏").on_click(cx.listener(
                         |this, _, _, cx| {
                             if let Some(eng) = &this.engine {
                                 if eng.set_cloak_enabled(true).is_ok() {
@@ -4179,8 +4179,8 @@ impl DsMasterView {
                                 .border_b_1()
                                 .border_color(color(BORDER))
                                 .child(setting_row(
-                                    "Enable DualSense speaker",
-                                    "Registers Speakers endpoint in Windows Sound",
+                                    "启用 DualSense 扬声器",
+                                    "在 Windows 声音中注册扬声器端点",
                                     toggle_switch(
                                         "va-speaker-toggle",
                                         profile.virtual_speaker_device,
@@ -4205,15 +4205,15 @@ impl DsMasterView {
                                     div()
                                         .text_size(px(13.0))
                                         .text_color(color(TEXT_SECONDARY))
-                                        .child("Output route"),
+                                        .child("输出路由"),
                                 )
                                 .child(route_pills),
                         )
                         .child(spk_vol_row)
-                        .child(meter_row("Speaker output", snap.bt_speaker_level, ACCENT))
+                        .child(meter_row("扬声器输出", snap.bt_speaker_level, ACCENT))
                         .child(
                             div().flex().justify_end().child(
-                                subtle_button("bt-test-speaker", "Test chime").on_click(
+                                subtle_button("bt-test-speaker", "测试提示音").on_click(
                                     cx.listener(|this, _, _, _| {
                                         if let Some(eng) = &this.engine {
                                             eng.trigger_test_bt_speaker();
@@ -4237,8 +4237,8 @@ impl DsMasterView {
                                 .border_b_1()
                                 .border_color(color(BORDER))
                                 .child(setting_row(
-                                    "Enable DualSense microphone",
-                                    "Registers Microphone endpoint in Windows Sound",
+                                    "启用 DualSense 麦克风",
+                                    "在 Windows 声音中注册麦克风端点",
                                     toggle_switch("va-mic-toggle", profile.virtual_mic_device)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             let next_on = {
@@ -4273,12 +4273,12 @@ impl DsMasterView {
                                     div()
                                         .text_size(px(13.0))
                                         .text_color(color(TEXT_SECONDARY))
-                                        .child("Input route"),
+                                        .child("输入路由"),
                                 )
                                 .child(mic_route_pills),
                         )
                         .child(mic_gain_row)
-                        .child(meter_row("Microphone input", snap.bt_mic_level, SUCCESS))
+                        .child(meter_row("麦克风输入", snap.bt_mic_level, SUCCESS))
                         .child(
                             div()
                                 .min_h(px(32.0))
@@ -4293,21 +4293,21 @@ impl DsMasterView {
                                             TEXT_MUTED
                                         }))
                                         .child(if snap.mic_muted_hw {
-                                            "Muted on controller — press the mute button to unmute."
+                                            "手柄已静音——按静音键取消静音。"
                                         } else if snap.mic_connected {
-                                            "3.5 mm headset microphone detected."
+                                            "检测到 3.5 mm 耳机麦克风。"
                                         } else {
-                                            "Opens automatically when an app records from the DualSense microphone."
+                                            "应用从 DualSense 麦克风录音时会自动打开。"
                                         }),
                                 ),
                         ),
                 ),
         );
 
-        let haptics_card = section_card("Bluetooth HD haptics")
+        let haptics_card = section_card("蓝牙高清触觉反馈")
             .child(setting_row(
-                "Audio-to-Haptics",
-                "Vibrate the controller in sync with PC bass and sound effects (replaces standard game rumble)",
+                "音频转触觉",
+                "让手柄随电脑低音与音效同步震动（取代游戏标准震动）",
                 toggle_switch("bt-hap-toggle", profile.bt_haptics_enabled).on_click(
                     cx.listener(|this, _, _, cx| {
                         let s = this.config.active_settings_mut();
@@ -4317,10 +4317,10 @@ impl DsMasterView {
                 ),
             ))
             .child(hap_gain_row)
-            .child(meter_row("Haptics output", snap.bt_haptics_level, WARN))
+            .child(meter_row("触觉反馈输出", snap.bt_haptics_level, WARN))
             .child(
                 div().flex().justify_end().child(
-                    subtle_button("bt-test-haptics", "Test HD haptics").on_click(
+                    subtle_button("bt-test-haptics", "测试高清触觉反馈").on_click(
                         cx.listener(|this, _, _, _| {
                             if let Some(eng) = &this.engine {
                                 eng.trigger_test_bt_haptics();
@@ -4344,7 +4344,7 @@ impl DsMasterView {
                             .text_size(px(20.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(color(TEXT))
-                            .child("Audio & mic"),
+                            .child("音频与麦克风"),
                     )
                     .child(self.render_raw_output_toggle(cx)),
             )
@@ -4442,7 +4442,7 @@ impl DsMasterView {
                 div()
                     .text_xs()
                     .text_color(color(TEXT_MUTED))
-                    .child("Quick presets"),
+                    .child("快速预设"),
             )
             .child(row1)
             .child(row2);
@@ -4564,11 +4564,11 @@ impl DsMasterView {
             .text_size(px(13.0))
             .text_color(color(if lb_is_numeric { TEXT } else { TEXT_SECONDARY }))
             .child(if !profile.override_lightbar && !game_controlling_lb {
-                "Native or game default".to_owned()
+                "原生或游戏默认".to_owned()
             } else if profile.override_lightbar && !custom_color_active {
-                format!("{} mode active", profile.lightbar_mode.label())
+                format!("{} 模式已启用", profile.lightbar_mode.label())
             } else if active_hex == 0 {
-                "LED off".to_owned()
+                "指示灯关闭".to_owned()
             } else {
                 format!(
                     "#{:02X}{:02X}{:02X}",
@@ -4628,7 +4628,7 @@ impl DsMasterView {
                                                     .text_size(px(13.0))
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(color(TEXT))
-                                                    .child("Custom color"),
+                                                    .child("自定义颜色"),
                                             )
                                             .child(lb_readout_el),
                                     ),
@@ -4637,7 +4637,7 @@ impl DsMasterView {
                                 div()
                                     .text_xs()
                                     .text_color(color(TEXT_MUTED))
-                                    .child(format!("Hue {:.0}°", hue.round())),
+                                    .child(format!("色相 {:.0}°", hue.round())),
                             ),
                     )
                     .child(hue_bar)
@@ -4671,7 +4671,7 @@ impl DsMasterView {
         }
 
         let brightness_row = self.render_slider_row_range(
-            "Lightbar brightness",
+            "灯条亮度",
             format!("{}%", (profile.lightbar_brightness * 100.0).round() as u32),
             profile.lightbar_brightness,
             "0%",
@@ -4697,7 +4697,7 @@ impl DsMasterView {
         }
 
         let mut rgb_card = section_card_with_action(
-            "Lightbar color",
+            "灯条颜色",
             override_toggle_with_label(
                 profile.override_lightbar,
                 toggle_switch("lp-lb-override", profile.override_lightbar).on_click(cx.listener(
@@ -4730,7 +4730,7 @@ impl DsMasterView {
                             div()
                                 .text_size(px(13.0))
                                 .text_color(color(TEXT_SECONDARY))
-                                .child("Effect mode"),
+                                .child("效果模式"),
                         )
                         .child(mode_pills),
                 )
@@ -4751,7 +4751,7 @@ impl DsMasterView {
                         div()
                             .text_size(px(13.0))
                             .text_color(color(TEXT_SECONDARY))
-                            .child("Animation speed"),
+                            .child("动画速度"),
                     )
                     .child(speed_pills),
             );
@@ -4804,10 +4804,10 @@ impl DsMasterView {
                                 FontWeight::NORMAL
                             })
                             .text_color(color(if active { TEXT } else { TEXT_SECONDARY }))
-                            .child(if label == "Off" {
-                                "All off".to_owned()
+                            .child(if label == "关闭" {
+                                "全部关闭".to_owned()
                             } else {
-                                format!("Player {}", label.trim_start_matches('P'))
+                                format!("玩家 {}", label.trim_start_matches('P'))
                             }),
                     )
                     .child(segments),
@@ -4873,7 +4873,7 @@ impl DsMasterView {
         }
 
         let mut idle_dim_pills = div().flex().w_full().gap_2();
-        for (lbl, secs) in [("Off", 0u16), ("1m", 60), ("3m", 180), ("5m", 300)] {
+        for (lbl, secs) in [("关闭", 0u16), ("1m", 60), ("3m", 180), ("5m", 300)] {
             let active = profile.idle_dim_secs == secs;
             idle_dim_pills = idle_dim_pills.child(
                 pill_button(SharedString::from(format!("lp-idle-{lbl}")), lbl, active)
@@ -4886,14 +4886,14 @@ impl DsMasterView {
             );
         }
 
-        let leds_card = section_card("Player, mute & power LEDs")
+        let leds_card = section_card("玩家、静音与电源指示灯")
             .w(px(360.0))
             .flex_shrink_0()
             .child(
                 div()
                     .text_size(px(13.0))
                     .text_color(color(TEXT_MUTED))
-                    .child("Select the 5-LED bar pattern beneath the touchpad"),
+                    .child("选择触摸板下方 5 颗指示灯的点亮方式"),
             )
             .child(led_cards)
             .child(
@@ -4913,7 +4913,7 @@ impl DsMasterView {
                                 div()
                                     .text_size(px(13.0))
                                     .text_color(color(TEXT_SECONDARY))
-                                    .child("LED brightness"),
+                                    .child("指示灯亮度"),
                             )
                             .child(led_bright_pills),
                     )
@@ -4926,7 +4926,7 @@ impl DsMasterView {
                                 div()
                                     .text_size(px(13.0))
                                     .text_color(color(TEXT_SECONDARY))
-                                    .child("Mic mute LED"),
+                                    .child("麦克风静音指示灯"),
                             )
                             .child(mute_led_pills),
                     ),
@@ -4940,8 +4940,8 @@ impl DsMasterView {
                     .border_t_1()
                     .border_color(color(BORDER))
                     .child(setting_row(
-                        "Low-battery flash",
-                        "Pulse red lightbar when battery drops below threshold",
+                        "低电量闪烁",
+                        "电量低于阈值时灯条红光脉动",
                         toggle_switch("lp-lowbatt-sw", profile.low_battery_alert).on_click(
                             cx.listener(|this, _, _, cx| {
                                 let s = this.config.active_settings_mut();
@@ -4959,7 +4959,7 @@ impl DsMasterView {
                                 div()
                                     .text_size(px(13.0))
                                     .text_color(color(TEXT_SECONDARY))
-                                    .child("Alert threshold"),
+                                    .child("提醒阈值"),
                             )
                             .child(batt_thresh_pills),
                     )
@@ -4972,7 +4972,7 @@ impl DsMasterView {
                                 div()
                                     .text_size(px(13.0))
                                     .text_color(color(TEXT_SECONDARY))
-                                    .child("Idle dim timeout"),
+                                    .child("空闲变暗超时"),
                             )
                             .child(idle_dim_pills),
                     ),
@@ -4992,7 +4992,7 @@ impl DsMasterView {
                             .text_size(px(20.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(color(TEXT))
-                            .child("Lighting & player LEDs"),
+                            .child("灯光与玩家指示灯"),
                     )
                     .child(self.render_raw_output_toggle(cx)),
             )
@@ -5017,7 +5017,7 @@ impl DsMasterView {
             }
             let is_sel = self.selected_remap_src == Some(src);
             let badge_text = if win_mic_locked {
-                "Win Mic".to_owned()
+                "系统麦克风".to_owned()
             } else if has_act {
                 act.format_label()
             } else if dst != src {
@@ -5125,7 +5125,7 @@ impl DsMasterView {
 
         let custom_count = profile.button_map.custom_count() + profile.action_map.custom_count();
         let mut remap_card = section_card_with_action(
-            "Button remapping & hotkeys",
+            "按键重映射与快捷键",
             div()
                 .flex()
                 .items_center()
@@ -5135,13 +5135,13 @@ impl DsMasterView {
                         .text_xs()
                         .text_color(color(TEXT_MUTED))
                         .child(if custom_count == 0 {
-                            "1:1 default".to_owned()
+                            "1:1 默认".to_owned()
                         } else {
-                            format!("{custom_count} customized")
+                            format!("{custom_count} 项已自定义")
                         }),
                 )
                 .child(
-                    subtle_button("mr-map-reset-all", "Reset all").on_click(cx.listener(
+                    subtle_button("mr-map-reset-all", "全部重置").on_click(cx.listener(
                         |this, _, _, cx| {
                             let s = this.config.active_settings_mut();
                             s.button_map = Default::default();
@@ -5160,8 +5160,8 @@ impl DsMasterView {
                 .border_b_1()
                 .border_color(color(BORDER))
                 .child(setting_row(
-                    "Mic button controls Windows mic",
-                    "Toggle default Windows microphone mute & sync the orange Mic LED (disables custom Mic Mute remap)",
+                    "麦克风键控制系统麦克风",
+                    "切换 Windows 默认麦克风的静音，并同步橙色麦克风指示灯（会禁用麦克风静音键的自定义重映射）",
                     toggle_switch(
                         "mr-win-mic-sw",
                         profile.mic_button_controls_windows_mic,
@@ -5188,19 +5188,19 @@ impl DsMasterView {
             div()
                 .text_size(px(13.0))
                 .text_color(color(TEXT_MUTED))
-                .child("Click any button (e.g. Mic Mute) to remap or bind a keyboard hotkey, media key, or macro"),
+                .child("点击任意按键（如麦克风静音）即可重映射，或绑定键盘快捷键、媒体键或宏"),
         )
         .child(source_grid);
 
         if let Some(src) = self.selected_remap_src {
             if src == RemappableButton::MicMute && profile.mic_button_controls_windows_mic {
                 remap_card = remap_card.child(status_info_pill(
-                    "Mic Mute is currently controlling your Windows microphone — turn off \"Mic button controls Windows mic\" above to customize its remap or hotkey",
+                    "麦克风静音键当前正在控制 Windows 麦克风——请先关闭上方的「麦克风键控制系统麦克风」，才能自定义其重映射或快捷键。",
                 ));
             } else {
             let cur_dst = profile.button_map.get(src);
             let mut dst_pills = div().flex().flex_wrap().gap_1().child(
-                pill_button("mr-dst-off", "Off", cur_dst == RemappableButton::None).on_click(
+                pill_button("mr-dst-off", "关闭", cur_dst == RemappableButton::None).on_click(
                     cx.listener(move |this, _, _, cx| {
                         this.config
                             .active_settings_mut()
@@ -5229,7 +5229,7 @@ impl DsMasterView {
             }
 
             let mut tray_actions = div().flex().items_center().gap_2().child(
-                subtle_button("mr-dst-reset-one", "Reset").on_click(cx.listener(
+                subtle_button("mr-dst-reset-one", "重置").on_click(cx.listener(
                     move |this, _, _, cx| {
                         this.config.active_settings_mut().button_map.set(src, src);
                         this.commit_config(cx);
@@ -5238,7 +5238,7 @@ impl DsMasterView {
             );
             if cur_dst != src && cur_dst != RemappableButton::None {
                 tray_actions = tray_actions.child(
-                    subtle_button("mr-dst-swap", format!("Swap with {}", cur_dst.label()))
+                    subtle_button("mr-dst-swap", format!("与 {} 交换", cur_dst.label()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let map = &mut this.config.active_settings_mut().button_map;
                             map.set(src, src);
@@ -5256,9 +5256,9 @@ impl DsMasterView {
                 pill_button(
                     "mr-act-rec",
                     if recording_single {
-                        "Press any key… (Esc cancels)"
+                        "按下任意键…（Esc 取消）"
                     } else {
-                        "Record hotkey"
+                        "录制快捷键"
                     },
                     recording_single,
                 )
@@ -5284,7 +5284,7 @@ impl DsMasterView {
                     .child(
                         pill_button(
                             "mr-act-hold",
-                            if hold { "Mode: Hold" } else { "Mode: Tap" },
+                            if hold { "模式：长按" } else { "模式：轻触" },
                             hold,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -5299,7 +5299,7 @@ impl DsMasterView {
                             this.commit_config(cx);
                         })),
                     )
-                    .child(subtle_button("mr-act-test", "Test").on_click(cx.listener(
+                    .child(subtle_button("mr-act-test", "测试").on_click(cx.listener(
                         move |_, _, _, _| {
                             send_combo_tap(vk, modifiers);
                         },
@@ -5308,7 +5308,7 @@ impl DsMasterView {
 
             if !cur_act.is_none() {
                 hotkey_actions = hotkey_actions.child(
-                    subtle_button("mr-act-clear", "Clear").on_click(cx.listener(
+                    subtle_button("mr-act-clear", "清除").on_click(cx.listener(
                         move |this, _, _, cx| {
                             this.config
                                 .active_settings_mut()
@@ -5401,7 +5401,7 @@ impl DsMasterView {
                         .collect();
                     parts.join(" → ")
                 }
-                _ => "No macro steps — click + Record step to chain keys".to_owned(),
+                _ => "暂无宏步骤 —— 点击「+ 录制步骤」串联按键".to_owned(),
             };
 
             let mut delay_pills = div().flex().items_center().gap_1();
@@ -5428,9 +5428,9 @@ impl DsMasterView {
                     pill_button(
                         "mr-macro-add",
                         if recording_macro {
-                            "Press step key… (Esc cancels)"
+                            "请按下步骤键…（Esc 取消）"
                         } else {
-                            "+ Record step"
+                            "+ 录制步骤"
                         },
                         recording_macro,
                     )
@@ -5450,7 +5450,7 @@ impl DsMasterView {
             if let ButtonAction::Macro { steps, len } = cur_act {
                 if len > 0 {
                     macro_controls = macro_controls.child(
-                        subtle_button("mr-macro-pop", "Undo step").on_click(cx.listener(
+                        subtle_button("mr-macro-pop", "撤销步骤").on_click(cx.listener(
                             move |this, _, _, cx| {
                                 let new_len = len.saturating_sub(1);
                                 let next = if new_len == 0 {
@@ -5490,7 +5490,7 @@ impl DsMasterView {
                                     .text_sm()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(color(ACCENT))
-                                    .child(format!("Remap {} → {}", src.label(), cur_dst.label())),
+                                    .child(format!("重映射 {} → {}", src.label(), cur_dst.label())),
                             )
                             .child(tray_actions),
                     )
@@ -5516,7 +5516,7 @@ impl DsMasterView {
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(color(TEXT))
                                             .child(format!(
-                                                "Keyboard / Media / Macro: {}",
+                                                "键盘 / 媒体键 / 宏：{}",
                                                 cur_act.format_label()
                                             )),
                                     ),
@@ -5526,14 +5526,14 @@ impl DsMasterView {
                                 div()
                                     .text_xs()
                                     .text_color(color(TEXT_MUTED))
-                                    .child("Quick hotkeys (Discord mute/deafen, F13–F16, capture)"),
+                                    .child("快捷热键（Discord 静音/关闭收听、F13–F16、截图）"),
                             )
                             .child(quick_hk_row)
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(color(TEXT_MUTED))
-                                    .child("Media keys"),
+                                    .child("媒体键"),
                             )
                             .child(media_row)
                             .child(
@@ -5548,7 +5548,7 @@ impl DsMasterView {
                                         div()
                                             .text_xs()
                                             .text_color(color(TEXT_MUTED))
-                                            .child("Macro sequence"),
+                                            .child("宏序列"),
                                     )
                                     .child(
                                         div()
@@ -5571,8 +5571,8 @@ impl DsMasterView {
             .border_t_1()
             .border_color(color(BORDER))
             .child(setting_row(
-                "Turbo rapid-fire",
-                "Pulse the selected button at a fixed rate while held",
+                "连发",
+                "按住时以固定频率脉冲触发所选按键",
                 toggle_switch("mr-turbo-sw", profile.turbo.enabled).on_click(cx.listener(
                     |this, _, _, cx| {
                         let s = this.config.active_settings_mut();
@@ -5592,14 +5592,14 @@ impl DsMasterView {
                         div()
                             .text_size(px(13.0))
                             .text_color(color(TEXT_SECONDARY))
-                            .child("Turbo rate"),
+                            .child("连发速率"),
                     )
                     .child(turbo_rates),
             );
 
         if profile.turbo.enabled && profile.emulation == EmulationMode::None {
             turbo_box = turbo_box.child(status_info_pill(
-                "Enable Xbox 360, DualShock 4, or DualSense emulation for games to receive Turbo pulses",
+                "启用 Xbox 360、DualShock 4 或 DualSense 模拟，游戏才能收到连发脉冲",
             ));
         }
 
@@ -5678,7 +5678,7 @@ impl DsMasterView {
         }
 
         let gyro_dz_row = self.render_slider_row_range(
-            "Gyro deadzone",
+            "陀螺仪死区",
             format!("{:.1}°/s", profile.gyro_deadzone),
             profile.gyro_deadzone / MAX_GYRO_DZ,
             "0°/s",
@@ -5703,7 +5703,7 @@ impl DsMasterView {
                     .text_xs()
                     .text_color(color(TEXT_SECONDARY))
                     .child(format!(
-                        "Gyro  P {:+.1} · Y {:+.1} · R {:+.1} °/s",
+                        "陀螺仪 P {:+.1} · Y {:+.1} · R {:+.1} °/s",
                         snap.gyro_dps[0], snap.gyro_dps[1], snap.gyro_dps[2]
                     )),
             )
@@ -5712,7 +5712,7 @@ impl DsMasterView {
                     .text_xs()
                     .text_color(color(TEXT_MUTED))
                     .child(format!(
-                        "Accel X {:+.2} · Y {:+.2} · Z {:+.2} g",
+                        "加速度 X {:+.2} · Y {:+.2} · Z {:+.2} g",
                         snap.accel_g[0], snap.accel_g[1], snap.accel_g[2]
                     )),
             );
@@ -5762,9 +5762,9 @@ impl DsMasterView {
             fs_speed_pills = fs_speed_pills.opacity(0.45);
         }
         for (label, ms) in [
-            ("Snappy (40ms)", 40u16),
-            ("Fast (80ms)", 80),
-            ("Smooth (130ms)", 130),
+            ("干脆（40ms）", 40u16),
+            ("快速（80ms）", 80),
+            ("平滑（130ms）", 130),
         ] {
             let active = fs_on && profile.flick_stick_flick_ms == ms;
             fs_speed_pills = fs_speed_pills.child(
@@ -5804,8 +5804,8 @@ impl DsMasterView {
             .border_t_1()
             .border_color(color(BORDER))
             .child(setting_row(
-                "Flick Stick (right stick)",
-                "Snap-turn camera to stick angle & sweep smoothly via mouse (centers virtual R-stick)",
+                "Flick Stick（右摇杆）",
+                "将镜头瞬间转向摇杆方向，再用鼠标平滑扫视（虚拟右摇杆会归中）",
                 toggle_switch("mr-fs-sw", fs_on).on_click(cx.listener(|this, _, _, cx| {
                     let s = this.config.active_settings_mut();
                     s.flick_stick_enabled = !s.flick_stick_enabled;
@@ -5823,7 +5823,7 @@ impl DsMasterView {
                             .text_xs()
                             .text_color(color(if fs_on { TEXT_SECONDARY } else { TEXT_MUTED }))
                             .child(format!(
-                                "360° counts: {} px",
+                                "360° 对应 {} px",
                                 profile.flick_stick_pixels_per_turn.round() as u32
                             )),
                     )
@@ -5839,7 +5839,7 @@ impl DsMasterView {
                         div()
                             .text_xs()
                             .text_color(color(if fs_on { TEXT_SECONDARY } else { TEXT_MUTED }))
-                            .child("Flick speed"),
+                            .child("甩动速度"),
                     )
                     .child(fs_speed_pills),
             )
@@ -5853,7 +5853,7 @@ impl DsMasterView {
                         div()
                             .text_xs()
                             .text_color(color(if fs_on { TEXT_SECONDARY } else { TEXT_MUTED }))
-                            .child("Engage threshold"),
+                            .child("触发阈值"),
                     )
                     .child(fs_thresh_pills),
             );
@@ -5863,9 +5863,9 @@ impl DsMasterView {
                 || profile.gyro_mode == GyroAimMode::Off)
         {
             let warn_msg = if profile.gyro_output != GyroOutputMode::Mouse {
-                "Gyro output is not set to Mouse — Flick Stick only turns horizontally; set Gyro to Mouse for vertical aiming"
+                "陀螺仪输出未设为鼠标 —— Flick Stick 只能水平转向；将陀螺仪输出设为鼠标以进行垂直瞄准"
             } else {
-                "Gyro aim is Off — Flick Stick only turns horizontally; enable Gyro (Always On) for vertical aiming"
+                "陀螺仪瞄准已关闭 —— Flick Stick 只能水平转向；启用陀螺仪（始终开启）以进行垂直瞄准"
             };
             flick_stick_box = flick_stick_box.child(
                 div()
@@ -5881,11 +5881,11 @@ impl DsMasterView {
             );
         }
 
-        let motion_card = section_card("Touchpad, gyro & Flick Stick")
+        let motion_card = section_card("触摸板、陀螺仪与 Flick Stick")
             .flex_1()
             .child(setting_row(
-                "Touchpad mouse",
-                "Use the DualSense touchpad as a desktop pointer",
+                "触摸板鼠标",
+                "将 DualSense 触摸板用作桌面指针",
                 toggle_switch("mr-tp-sw", profile.touchpad_mouse).on_click(cx.listener(
                     |this, _, _, cx| {
                         let s = this.config.active_settings_mut();
@@ -5908,7 +5908,7 @@ impl DsMasterView {
                             } else {
                                 TEXT_MUTED
                             }))
-                            .child("Touchpad sensitivity"),
+                            .child("触摸板灵敏度"),
                     )
                     .child(tp_sens),
             )
@@ -5918,7 +5918,7 @@ impl DsMasterView {
                     .flex_wrap()
                     .gap_2()
                     .child(
-                        pill_button("mr-tp-scroll", "2-finger scroll", profile.touchpad_scroll)
+                        pill_button("mr-tp-scroll", "双指滚动", profile.touchpad_scroll)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let s = this.config.active_settings_mut();
                                 s.touchpad_scroll = !s.touchpad_scroll;
@@ -5926,7 +5926,7 @@ impl DsMasterView {
                             })),
                     )
                     .child(
-                        pill_button("mr-tp-tap", "Tap to click", profile.touchpad_tap_to_click)
+                        pill_button("mr-tp-tap", "轻触点击", profile.touchpad_tap_to_click)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let s = this.config.active_settings_mut();
                                 s.touchpad_tap_to_click = !s.touchpad_tap_to_click;
@@ -5934,7 +5934,7 @@ impl DsMasterView {
                             })),
                     )
                     .child(
-                        pill_button("mr-tp-split", "Split L/R click", profile.touchpad_split_click)
+                        pill_button("mr-tp-split", "左右键分离", profile.touchpad_split_click)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let s = this.config.active_settings_mut();
                                 s.touchpad_split_click = !s.touchpad_split_click;
@@ -5961,7 +5961,7 @@ impl DsMasterView {
                                     .text_sm()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(color(TEXT))
-                                    .child("Gyro output"),
+                                    .child("陀螺仪输出"),
                             )
                             .child(gyro_outputs),
                     )
@@ -5975,7 +5975,7 @@ impl DsMasterView {
                                     .text_sm()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(color(TEXT))
-                                    .child("Gyro aim activation"),
+                                    .child("陀螺仪瞄准激活"),
                             )
                             .child(gyro_modes),
                     )
@@ -5993,7 +5993,7 @@ impl DsMasterView {
                                     } else {
                                         TEXT_MUTED
                                     }))
-                                    .child("Gyro sensitivity"),
+                                    .child("陀螺仪灵敏度"),
                             )
                             .child(gyro_sens),
                     )
@@ -6011,7 +6011,7 @@ impl DsMasterView {
                                 }),
                             ))
                             .child(
-                                pill_button("mr-gy-roll", "Roll", profile.gyro_use_roll).on_click(
+                                pill_button("mr-gy-roll", "横滚", profile.gyro_use_roll).on_click(
                                     cx.listener(|this, _, _, cx| {
                                         let s = this.config.active_settings_mut();
                                         s.gyro_use_roll = !s.gyro_use_roll;
@@ -6020,7 +6020,7 @@ impl DsMasterView {
                                 ),
                             )
                             .child(
-                                pill_button("mr-gy-invx", "Invert X", profile.gyro_invert_x)
+                                pill_button("mr-gy-invx", "反转 X", profile.gyro_invert_x)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let s = this.config.active_settings_mut();
                                         s.gyro_invert_x = !s.gyro_invert_x;
@@ -6028,7 +6028,7 @@ impl DsMasterView {
                                     })),
                             )
                             .child(
-                                pill_button("mr-gy-invy", "Invert Y", profile.gyro_invert_y)
+                                pill_button("mr-gy-invy", "反转 Y", profile.gyro_invert_y)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let s = this.config.active_settings_mut();
                                         s.gyro_invert_y = !s.gyro_invert_y;
@@ -6054,7 +6054,7 @@ impl DsMasterView {
                             .text_size(px(20.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(color(TEXT))
-                            .child("Motion & button remap"),
+                            .child("体感与按键重映射"),
                     )
                     .child(self.render_raw_output_toggle(cx)),
             )
@@ -6067,7 +6067,7 @@ impl DsMasterView {
         let snap = self.selected_snapshot().copied().unwrap_or_default();
 
         let model_str = if !connected {
-            "Disconnected".to_owned()
+            "未连接".to_owned()
         } else if snap.is_edge {
             "DualSense Edge".to_owned()
         } else {
@@ -6085,7 +6085,7 @@ impl DsMasterView {
                 m[0], m[1], m[2], m[3], m[4], m[5]
             )
         } else {
-            "Unavailable".to_owned()
+            "不可用".to_owned()
         };
         let transport_str = if !connected {
             "—"
@@ -6098,29 +6098,29 @@ impl DsMasterView {
         let fw_str = if connected && snap.firmware_version != 0 {
             format!("0x{:08X}", snap.firmware_version)
         } else {
-            "Unavailable".to_owned()
+            "不可用".to_owned()
         };
         let hw_str = if connected && snap.hardware_version != 0 {
             format!("0x{:08X}", snap.hardware_version)
         } else {
-            "Unavailable".to_owned()
+            "不可用".to_owned()
         };
         let fw_date_raw = String::from_utf8_lossy(&snap.firmware_date);
         let fw_date_trimmed = fw_date_raw.trim_matches('\0').trim();
         let fw_date_str = if connected && !fw_date_trimmed.is_empty() {
             fw_date_trimmed.to_owned()
         } else {
-            "Unavailable".to_owned()
+            "不可用".to_owned()
         };
         let batt_str = if !connected {
             "—".to_owned()
         } else {
             let st = match snap.battery_status {
-                BatteryStatus::Charging => "Charging",
-                BatteryStatus::Full => "Full",
-                BatteryStatus::Discharging => "Discharging",
-                BatteryStatus::TempOrVoltageError => "Temp/Volt Err",
-                BatteryStatus::Unknown => "Unknown",
+                BatteryStatus::Charging => "充电中",
+                BatteryStatus::Full => "满电",
+                BatteryStatus::Discharging => "放电中",
+                BatteryStatus::TempOrVoltageError => "温度/电压异常",
+                BatteryStatus::Unknown => "未知",
             };
             format!("{}% ({st})", snap.battery_percent)
         };
@@ -6142,13 +6142,13 @@ impl DsMasterView {
         let audio_str = if !connected {
             "—".to_owned()
         } else {
-            let hp = if snap.headphone_connected { "Jack In" } else { "No Jack" };
+            let hp = if snap.headphone_connected { "耳机接口已插入" } else { "耳机接口未插入" };
             let mic = if snap.mic_muted_hw {
-                "Mic Muted"
+                "麦克风静音"
             } else if snap.mic_connected {
-                "Mic Ready"
+                "麦克风就绪"
             } else {
-                "Internal Mic"
+                "内置麦克风"
             };
             format!("{hp} · {mic}")
         };
@@ -6158,10 +6158,10 @@ impl DsMasterView {
         );
 
         let info_card = section_card_with_action(
-            "Hardware diagnostics",
-            subtle_button("di-copy-btn", "Copy info").on_click(cx.listener(move |this, _, _, cx| {
+            "硬件诊断",
+            subtle_button("di-copy-btn", "复制信息").on_click(cx.listener(move |this, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(copy_summary.clone()));
-                this.set_status_notice("Device info copied to clipboard", Some(NOTICE_TTL));
+                this.set_status_notice("设备信息已复制到剪贴板", Some(NOTICE_TTL));
                 cx.notify();
             })),
         )
@@ -6170,29 +6170,29 @@ impl DsMasterView {
                 .flex()
                 .flex_wrap()
                 .gap_3()
-                .child(info_kv_tile("Controller Model", model_str))
+                .child(info_kv_tile("手柄型号", model_str))
                 .child(info_kv_tile("VID : PID", vid_pid_str))
-                .child(info_kv_tile("MAC Address", mac_str))
-                .child(info_kv_tile("Transport", transport_str))
-                .child(info_kv_tile("Firmware Version", fw_str))
-                .child(info_kv_tile("Firmware Build", fw_date_str))
-                .child(info_kv_tile("Hardware Version", hw_str))
-                .child(info_kv_tile("Battery", batt_str))
-                .child(info_kv_tile("Polling Rate", poll_str))
-                .child(info_kv_tile("Connection Time", conn_dur))
-                .child(info_kv_tile("Idle Time", idle_dur))
-                .child(info_kv_tile("Audio / Mic", audio_str)),
+                .child(info_kv_tile("MAC 地址", mac_str))
+                .child(info_kv_tile("连接方式", transport_str))
+                .child(info_kv_tile("固件版本", fw_str))
+                .child(info_kv_tile("固件构建", fw_date_str))
+                .child(info_kv_tile("硬件版本", hw_str))
+                .child(info_kv_tile("电量", batt_str))
+                .child(info_kv_tile("回报率", poll_str))
+                .child(info_kv_tile("连接时长", conn_dur))
+                .child(info_kv_tile("空闲时长", idle_dur))
+                .child(info_kv_tile("音频 / 麦克风", audio_str)),
         );
 
         let caps = [
-            "Adaptive Triggers",
-            "Lightbar RGB",
-            "Player Indicator LEDs",
-            "Mic Mute LED",
-            "LED Brightness",
-            "Touchpad",
-            "Motion IMU",
-            "Dual Rumble Motors",
+            "自适应扳机",
+            "灯条 RGB",
+            "玩家指示灯",
+            "麦克风静音指示灯",
+            "指示灯亮度",
+            "触摸板",
+            "体感 IMU",
+            "双震动马达",
         ];
         let mut caps_grid = div().flex().flex_wrap().gap_2();
         for cap in caps {
@@ -6207,7 +6207,7 @@ impl DsMasterView {
 
         let mut bt_idle_pills = div().flex().flex_wrap().gap_2();
         for (mins, label) in [
-            (0u16, "Off"),
+            (0u16, "关闭"),
             (5u16, "5m"),
             (10u16, "10m"),
             (15u16, "15m"),
@@ -6237,16 +6237,16 @@ impl DsMasterView {
 
         if let Some(mac) = selected_bt_mac {
             bt_controls = bt_controls.child(
-                subtle_button("di-bt-disc-now", "Disconnect Now").on_click(cx.listener(
+                subtle_button("di-bt-disc-now", "立即断开").on_click(cx.listener(
                     move |this, _, _, cx| {
                         if let Some(engine) = &this.engine {
                             match engine.disconnect_bluetooth_mac(mac) {
                                 Ok(()) => this.set_status_notice(
-                                    "Bluetooth controller disconnected",
+                                    "蓝牙手柄已断开",
                                     Some(NOTICE_TTL),
                                 ),
                                 Err(e) => this.set_status_notice(
-                                    format!("Bluetooth disconnect failed: {e}"),
+                                    format!("蓝牙断开失败：{e}"),
                                     Some(NOTICE_ERROR_TTL),
                                 ),
                             }
@@ -6257,13 +6257,13 @@ impl DsMasterView {
             );
         }
 
-        let bt_power_card = section_card("Bluetooth power").child(setting_row(
-            "Bluetooth auto-disconnect",
-            "Drop Bluetooth after inactivity so the controller powers off",
+        let bt_power_card = section_card("蓝牙电源管理").child(setting_row(
+            "蓝牙自动断开",
+            "空闲一段时间后断开蓝牙，让手柄自动关机",
             bt_controls,
         ));
 
-        let caps_card = section_card("Supported device features").child(caps_grid);
+        let caps_card = section_card("支持的设备功能").child(caps_grid);
 
         div()
             .flex()
@@ -6279,13 +6279,13 @@ impl DsMasterView {
                             .text_size(px(22.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(color(TEXT))
-                            .child("Device info"),
+                            .child("设备信息"),
                     )
                     .child(
                         div()
                             .text_sm()
                             .text_color(color(TEXT_MUTED))
-                            .child("Live DualSense firmware, hardware identifiers, and capability status"),
+                            .child("实时 DualSense 固件、硬件标识与功能状态"),
                     ),
             )
             .child(info_card)
@@ -6314,13 +6314,13 @@ impl DsMasterView {
                             .text_size(px(22.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(color(TEXT))
-                            .child("My profiles"),
+                            .child("我的配置文件"),
                     )
                     .child(
                         div()
                             .text_sm()
                             .text_color(color(TEXT_MUTED))
-                            .child("Create per-game configurations and link them to foreground executables"),
+                            .child("为每个游戏创建配置，并关联到前台可执行程序"),
                     ),
             )
             .child(
@@ -6343,7 +6343,7 @@ impl DsMasterView {
                                 div()
                                     .text_size(px(13.0))
                                     .text_color(color(TEXT_SECONDARY))
-                                    .child("Auto-switch"),
+                                    .child("自动切换"),
                             )
                             .child(
                                 toggle_switch("prof-auto-sw", self.config.auto_switch_profiles)
@@ -6355,11 +6355,11 @@ impl DsMasterView {
                             ),
                     )
                     .child(
-                        subtle_button("prof-import-btn", "Import clipboard").on_click(cx.listener(
+                        subtle_button("prof-import-btn", "从剪贴板导入").on_click(cx.listener(
                             |this, _, _, cx| {
                                 let Some(raw) = cx.read_from_clipboard().and_then(|i| i.text()) else {
                                     this.set_status_notice(
-                                        "Clipboard has no text to import",
+                                        "剪贴板中没有可导入的文本",
                                         Some(NOTICE_TTL),
                                     );
                                     cx.notify();
@@ -6371,21 +6371,21 @@ impl DsMasterView {
                                         toml::from_str::<crate::engine::ControllerProfile>(&raw)
                                             .ok()
                                             .map(|settings| NamedProfile {
-                                                name: "Imported".to_owned(),
+                                                name: "导入的配置".to_owned(),
                                                 linked_exe: None,
                                                 settings,
                                             })
                                     });
                                 let Some(mut prof) = imported else {
                                     this.set_status_notice(
-                                        "Clipboard is not valid DSMaster profile TOML",
+                                        "剪贴板内容不是有效的 DSMaster 配置文件 TOML",
                                         Some(NOTICE_ERROR_TTL),
                                     );
                                     cx.notify();
                                     return;
                                 };
                                 let base_name = if prof.name.trim().is_empty() {
-                                    "Imported".to_owned()
+                                    "导入的配置".to_owned()
                                 } else {
                                     prof.name.trim().to_owned()
                                 };
@@ -6401,7 +6401,7 @@ impl DsMasterView {
                                 this.sync_picker_hsv();
                                 this.commit_config(cx);
                                 this.set_status_notice(
-                                    format!("Imported profile '{unique_name}'"),
+                                    format!("已导入配置文件「{unique_name}」"),
                                     Some(NOTICE_TTL),
                                 );
                                 cx.notify();
@@ -6412,7 +6412,7 @@ impl DsMasterView {
                         primary_cta_button(
                             "prof-create-btn",
                             plus_icon(16.0, ACCENT_FG),
-                            "New profile",
+                            "新建配置文件",
                             true,
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -6436,7 +6436,7 @@ impl DsMasterView {
                 EmulationMode::Xbox360 => "Xbox 360",
                 EmulationMode::DualShock4 => "DualShock 4",
                 EmulationMode::DualSense => "DualSense",
-                EmulationMode::None => "Passthrough",
+                EmulationMode::None => "直通",
             };
 
             let can_link = last_fg_exe.as_ref().filter(|exe| {
@@ -6507,7 +6507,7 @@ impl DsMasterView {
                                         .text_xs()
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(color(ACCENT))
-                                        .child("Active"),
+                                        .child("使用中"),
                                 )
                         } else {
                             div()
@@ -6549,9 +6549,9 @@ impl DsMasterView {
                                 .child({
                                     let n = p.settings.button_map.custom_count();
                                     if n == 0 {
-                                        "Default buttons".to_owned()
+                                        "默认按键".to_owned()
                                     } else {
-                                        format!("{n} remapped")
+                                        format!("已重映射 {n} 个")
                                     }
                                 }),
                         ),
@@ -6579,7 +6579,7 @@ impl DsMasterView {
                         .child(
                             subtle_button(
                                 SharedString::from(format!("pc-unlink-{idx}")),
-                                "Unlink",
+                                "取消关联",
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.unlink_profile_app(&name_unlink, cx);
@@ -6595,12 +6595,12 @@ impl DsMasterView {
                     .items_center()
                     .text_size(px(13.0))
                     .text_color(color(TEXT_MUTED))
-                    .child("Currently active")
+                    .child("当前使用中")
             } else {
                 div().child(
                     subtle_button(
                         SharedString::from(format!("pc-activate-{idx}")),
-                        "Activate",
+                        "启用",
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.config.active_profile = name_sel.clone();
@@ -6616,8 +6616,8 @@ impl DsMasterView {
                 .items_center()
                 .gap_2()
                 .child(
-                    subtle_button(SharedString::from(format!("pc-dup-{idx}")), "Duplicate")
-                        .tooltip(text_tooltip("Duplicate profile"))
+                    subtle_button(SharedString::from(format!("pc-dup-{idx}")), "复制")
+                        .tooltip(text_tooltip("复制配置文件"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let Some(src) = this
                                 .config
@@ -6645,20 +6645,20 @@ impl DsMasterView {
                         })),
                 )
                 .child(
-                    subtle_button(SharedString::from(format!("pc-copy-{idx}")), "Copy TOML")
-                        .tooltip(text_tooltip("Copy profile TOML to clipboard"))
+                    subtle_button(SharedString::from(format!("pc-copy-{idx}")), "复制 TOML")
+                        .tooltip(text_tooltip("复制配置文件 TOML 到剪贴板"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             match toml::to_string_pretty(&prof_for_copy) {
                                 Ok(text) => {
                                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                                     this.set_status_notice(
-                                        format!("Copied '{}' TOML to clipboard", prof_for_copy.name),
+                                        format!("已复制「{}」的 TOML 到剪贴板", prof_for_copy.name),
                                         Some(NOTICE_TTL),
                                     );
                                 }
                                 Err(e) => {
                                     this.set_status_notice(
-                                        format!("Export failed: {e}"),
+                                        format!("导出失败：{e}"),
                                         Some(NOTICE_ERROR_TTL),
                                     );
                                 }
@@ -6667,8 +6667,8 @@ impl DsMasterView {
                         })),
                 )
                 .child(
-                    subtle_button(SharedString::from(format!("pc-rst-{idx}")), "Reset")
-                        .tooltip(text_tooltip("Reset profile settings to defaults"))
+                    subtle_button(SharedString::from(format!("pc-rst-{idx}")), "重置")
+                        .tooltip(text_tooltip("将配置文件设置恢复为默认值"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(pr) =
                                 this.config.profiles.iter_mut().find(|pr| pr.name == name_rst)
@@ -6695,7 +6695,7 @@ impl DsMasterView {
                         .gap_2()
                         .cursor_pointer()
                         .hover(|s| s.bg(color(SURFACE_HOVER)).border_color(color(BORDER_STRONG)))
-                        .tooltip(text_tooltip(format!("Auto-switch when {exe} is focused")))
+                        .tooltip(text_tooltip(format!("当 {exe} 处于前台时自动切换")))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.link_profile_to_app(&name_link, exe_clone.clone(), cx);
                         }))
@@ -6704,7 +6704,7 @@ impl DsMasterView {
                             div()
                                 .text_size(px(13.0))
                                 .text_color(color(TEXT_SECONDARY))
-                                .child(format!("Link {exe}")),
+                                .child(format!("关联 {exe}")),
                         ),
                 );
             }
@@ -6725,7 +6725,7 @@ impl DsMasterView {
                             s.bg(color(DANGER_SURFACE))
                                 .border_color(color(DANGER_BORDER))
                         })
-                        .tooltip(text_tooltip("Delete profile"))
+                        .tooltip(text_tooltip("删除配置文件"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.delete_profile(&name_del, cx);
                         }))
@@ -6748,11 +6748,11 @@ impl DsMasterView {
 
         let fg_banner = match last_fg_exe {
             Some(exe) => status_inset_pill(
-                format!("Last detected foreground app: {exe}"),
+                format!("最近检测到的前台程序：{exe}"),
                 self.config.auto_switch_profiles,
             ),
             None => status_info_pill(
-                "Focus any game or application window, then return here to link it to a profile",
+                "切换到任意游戏或程序窗口，然后回到这里将其关联到配置文件",
             ),
         };
 
@@ -6785,15 +6785,15 @@ impl DsMasterView {
                 Transport::Bluetooth => "BT",
             };
             if self.handles.len() > 1 {
-                format!("{} connected · {model} ({tr})", self.handles.len())
+                format!("已连接 {} 个 · {model}（{tr}）", self.handles.len())
             } else {
                 format!("{model} ({tr})")
             }
         } else {
-            "None detected".to_owned()
+            "未检测到".to_owned()
         };
 
-        let startup_card = section_card("Startup & tray")
+        let startup_card = section_card("启动与托盘")
             .flex_1()
             .child(
                 div()
@@ -6801,8 +6801,8 @@ impl DsMasterView {
                     .flex_col()
                     .gap_2()
                     .child(setting_row(
-                        "Work in background",
-                        "Keep running in the system tray when closing the window",
+                        "后台运行",
+                        "关闭窗口后继续在系统托盘运行",
                         toggle_switch("set-bg-sw", bg_on).on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.config.work_in_background = !this.config.work_in_background;
@@ -6814,8 +6814,8 @@ impl DsMasterView {
                         )),
                     ))
                     .child(setting_row(
-                        "Start minimized",
-                        "Launch silently into the system tray at startup",
+                        "启动时最小化",
+                        "启动时静默进入系统托盘",
                         toggle_switch("set-min-sw", start_min_on).on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.config.start_minimized = !this.config.start_minimized;
@@ -6827,8 +6827,8 @@ impl DsMasterView {
                         )),
                     ))
                     .child(setting_row(
-                        "Separate battery tray icon",
-                        "Show the live battery as a separate tray icon only while a controller is connected (pin it once to auto-hide when disconnected)",
+                        "独立电量托盘图标",
+                        "仅在手柄连接时以独立托盘图标显示实时电量（固定一次后，断开时自动隐藏）",
                         toggle_switch("set-sep-batt-tray-sw", sep_batt_tray_on).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.config.separate_battery_tray_icon =
@@ -6838,8 +6838,8 @@ impl DsMasterView {
                         ),
                     ))
                     .child(setting_row(
-                        "Launch at Windows startup",
-                        "Start DSMaster automatically when signing in to Windows",
+                        "开机自启动",
+                        "登录 Windows 时自动启动 DSMaster",
                         toggle_switch("set-startup-sw", startup_on).on_click(cx.listener(
                             |this, _, _, cx| {
                                 let next = !this.run_at_startup;
@@ -6850,7 +6850,7 @@ impl DsMasterView {
                                     }
                                     Err(e) => {
                                         this.set_status_notice(
-                                            format!("Startup registry error: {e}"),
+                                            format!("启动项注册表错误：{e}"),
                                             Some(NOTICE_ERROR_TTL),
                                         );
                                     }
@@ -6871,14 +6871,14 @@ impl DsMasterView {
                     .border_t_1()
                     .border_color(color(BORDER))
                     .child(
-                        subtle_button("set-hide-tray", "Hide to tray").on_click(cx.listener(
+                        subtle_button("set-hide-tray", "隐藏到托盘").on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.hide_to_tray(cx);
                             },
                         )),
                     )
                     .child(
-                        danger_button("set-quit", "Quit DSMaster").on_click(cx.listener(
+                        danger_button("set-quit", "退出 DSMaster").on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.quit_app(cx);
                             },
@@ -6903,9 +6903,9 @@ impl DsMasterView {
                 && *active_kind == kind
             {
                 let label = match phase {
-                    DriverInstallPhase::Downloading => "Downloading…",
-                    DriverInstallPhase::RunningInstaller => "Installing…",
-                    DriverInstallPhase::Finished(_) => "Finishing…",
+                    DriverInstallPhase::Downloading => "下载中…",
+                    DriverInstallPhase::RunningInstaller => "安装中…",
+                    DriverInstallPhase::Finished(_) => "即将完成…",
                 };
                 return div()
                     .h(px(28.0))
@@ -6950,7 +6950,7 @@ impl DsMasterView {
                     ACCENT_FG
                 }))
                 .whitespace_nowrap()
-                .child("Install");
+                .child("安装");
 
             if !any_installing {
                 install_btn = install_btn
@@ -6976,14 +6976,14 @@ impl DsMasterView {
         let drivers_footer = if let Some((kind, phase)) = active_install.as_ref() {
             let msg = match phase {
                 DriverInstallPhase::Downloading => {
-                    format!("Downloading official {} installer...", kind.display_name())
+                    format!("正在下载官方 {} 安装程序…", kind.display_name())
                 }
                 DriverInstallPhase::RunningInstaller => format!(
-                    "Complete the {} installer window to continue",
+                    "请在 {} 安装程序窗口中完成操作以继续",
                     kind.display_name()
                 ),
                 DriverInstallPhase::Finished(_) => {
-                    format!("Refreshing {} status...", kind.display_name())
+                    format!("正在刷新 {} 状态…", kind.display_name())
                 }
             };
             Some(status_info_pill(msg))
@@ -6991,16 +6991,16 @@ impl DsMasterView {
             None
         } else {
             Some(status_info_pill(
-                "Click Install on any missing driver to run its official installer",
+                "点击缺失驱动旁的「安装」以运行其官方安装程序",
             ))
         };
 
         let mut drivers_card = section_card_with_action(
-            "System drivers",
-            subtle_button("set-recheck-drv", "Recheck").on_click(cx.listener(|this, _, _, cx| {
+            "系统驱动",
+            subtle_button("set-recheck-drv", "重新检查").on_click(cx.listener(|this, _, _, cx| {
                 this.recheck_drivers();
                 this.sync_tray_state();
-                this.set_status_notice("Driver status refreshed", Some(NOTICE_TTL));
+                this.set_status_notice("驱动状态已刷新", Some(NOTICE_TTL));
                 cx.notify();
             })),
         )
@@ -7012,22 +7012,22 @@ impl DsMasterView {
                 .gap_2()
                 .child(setting_row(
                     "ViGEmBus",
-                    "Emulates virtual Xbox 360 and DualShock 4 controllers",
+                    "模拟虚拟 Xbox 360 与 DualShock 4 手柄",
                     driver_row_control(DriverKind::VigemBus, self.vigem_available, "drv-inst-vigem"),
                 ))
                 .child(setting_row(
                     "HidHide",
-                    "Cloaks the physical DualSense to prevent double input",
+                    "隐藏物理 DualSense，避免重复输入",
                     driver_row_control(DriverKind::HidHide, self.hidhide_available, "drv-inst-hidhide"),
                 ))
                 .child(setting_row(
                     "usbip-win2",
-                    "Virtual USB host for DualSense emulation · use Passthrough for strict anti-cheat",
+                    "用于 DualSense 模拟的虚拟 USB 主机 · 严格反作弊场景请使用直通",
                     driver_row_control(DriverKind::UsbipWin2, self.vds_available, "drv-inst-usbip"),
                 ))
                 .child(setting_row(
-                    "Active hardware",
-                    "Controllers currently detected over USB or Bluetooth",
+                    "当前硬件",
+                    "当前通过 USB 或蓝牙检测到的手柄",
                     div()
                         .h(px(28.0))
                         .px_3()
@@ -7061,12 +7061,12 @@ impl DsMasterView {
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| "%APPDATA%\\DSMaster\\profiles.toml".to_owned());
 
-        let config_card = section_card("Configuration & data")
+        let config_card = section_card("配置与数据")
             .child(
                 div()
                     .text_size(px(13.0))
                     .text_color(color(TEXT_MUTED))
-                    .child("Profiles and app preferences are saved locally in TOML format"),
+                    .child("配置文件与应用偏好以 TOML 格式保存在本地"),
             )
             .child(
                 div()
@@ -7094,11 +7094,11 @@ impl DsMasterView {
                             .items_center()
                             .gap_2()
                             .child(
-                                subtle_button("set-open-cfg", "Open config folder").on_click(
+                                subtle_button("set-open-cfg", "打开配置文件夹").on_click(
                                     cx.listener(|this, _, _, cx| {
                                         if let Err(e) = open_config_dir() {
                                             this.set_status_notice(
-                                                format!("Failed to open folder: {e}"),
+                                                format!("打开文件夹失败：{e}"),
                                                 Some(NOTICE_ERROR_TTL),
                                             );
                                             cx.notify();
@@ -7107,7 +7107,7 @@ impl DsMasterView {
                                 ),
                             )
                             .child(
-                                subtle_button("set-reload-cfg", "Reload from disk").on_click(
+                                subtle_button("set-reload-cfg", "从磁盘重新加载").on_click(
                                     cx.listener(|this, _, _, cx| {
                                         this.config = load_config();
                                         this.sync_picker_hsv();
@@ -7120,7 +7120,7 @@ impl DsMasterView {
                                         }
                                         this.sync_tray_state();
                                         this.set_status_notice(
-                                            "Configuration reloaded",
+                                            "配置已重新加载",
                                             Some(NOTICE_TTL),
                                         );
                                         cx.notify();
@@ -7129,7 +7129,7 @@ impl DsMasterView {
                             ),
                     )
                     .child(
-                        danger_button("set-reset-cfg", "Reset all settings").on_click(cx.listener(
+                        danger_button("set-reset-cfg", "重置所有设置").on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.config = AppConfig::default();
                                 this.sync_picker_hsv();
@@ -7142,7 +7142,7 @@ impl DsMasterView {
                                 let _ = save_config(&this.config);
                                 this.sync_tray_state();
                                 this.set_status_notice(
-                                    "Settings reset to defaults",
+                                    "设置已恢复默认",
                                     Some(NOTICE_TTL),
                                 );
                                 cx.notify();
@@ -7169,13 +7169,13 @@ impl DsMasterView {
                 .text_color(color(TEXT_MUTED))
                 .whitespace_nowrap()
                 .child(if checking_updates {
-                    "Checking…"
+                    "正在检查…"
                 } else {
-                    active_upd_phase.unwrap_or("Updating…")
+                    active_upd_phase.unwrap_or("更新中…")
                 })
                 .into_any_element()
         } else {
-            subtle_button("set-check-updates", "Check now")
+            subtle_button("set-check-updates", "立即检查")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.start_update_check(true, cx);
                 }))
@@ -7184,7 +7184,7 @@ impl DsMasterView {
 
         let mut version_badges = div().flex().items_center().gap_2();
         if let Some(msg) = self.update_status_text.as_ref() {
-            let status_pill = if self.available_update.is_none() && msg.starts_with("Up to date") {
+            let status_pill = if self.available_update.is_none() && msg.starts_with("已是最新") {
                 status_inset_pill(msg.clone(), true)
             } else {
                 status_info_pill(msg.clone())
@@ -7223,14 +7223,14 @@ impl DsMasterView {
             );
         }
 
-        let mut updates_card = section_card_with_action("Updates", check_btn).child(
+        let mut updates_card = section_card_with_action("更新", check_btn).child(
             div()
                 .flex()
                 .flex_col()
                 .gap_2()
                 .child(setting_row(
-                    "Check for updates on startup",
-                    "Quietly check GitHub Releases for new DSMaster versions",
+                    "启动时检查更新",
+                    "静默检查 GitHub Releases 上的 DSMaster 新版本",
                     toggle_switch("set-auto-upd-sw", self.config.auto_check_updates).on_click(
                         cx.listener(|this, _, _, cx| {
                             this.config.auto_check_updates = !this.config.auto_check_updates;
@@ -7239,8 +7239,8 @@ impl DsMasterView {
                     ),
                 ))
                 .child(setting_row(
-                    "Installed version",
-                    "Source: GitHub Releases (tassak-dozu/DSMaster)",
+                    "已安装版本",
+                    "来源：GitHub Releases（tassak-dozu/DSMaster）",
                     version_badges,
                 )),
         );
@@ -7284,7 +7284,7 @@ impl DsMasterView {
                         s.bg(color(ACCENT_SOLID_HOVER))
                             .border_color(color(ACCENT_SOLID_HOVER))
                     })
-                    .child("Update & restart")
+                    .child("更新并重启")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.start_update_install(cx);
                     }))
@@ -7302,7 +7302,7 @@ impl DsMasterView {
                     .justify_end()
                     .gap_2()
                     .child(
-                        subtle_button("set-release-notes", "Release notes").on_click(cx.listener(
+                        subtle_button("set-release-notes", "更新日志").on_click(cx.listener(
                             move |this, _, _, cx| {
                                 if let Err(err) = open_release_url(&release_url) {
                                     this.set_status_notice(err, Some(NOTICE_ERROR_TTL));
@@ -7382,8 +7382,8 @@ impl DsMasterView {
         ));
 
         let power_notif_card = section_card_with_action(
-            "Notifications",
-            subtle_button("set-test-popup", "Test popup").on_click(cx.listener(
+            "通知",
+            subtle_button("set-test-popup", "测试弹窗").on_click(cx.listener(
                 |this, _, _, cx| {
                     if this.config.custom_popup_notifications {
                         let payload = this.sample_toast_payload(this.config.popup_sound_enabled);
@@ -7400,7 +7400,7 @@ impl DsMasterView {
                             sample.battery_percent.unwrap_or(85),
                             sample.battery_status,
                         );
-                        tray.show_notification(format!("{model} Connected"), body, false);
+                        tray.show_notification(format!("{model} 已连接"), body, false);
                     }
                 },
             )),
@@ -7412,8 +7412,8 @@ impl DsMasterView {
                     .flex_col()
                     .gap_2()
                     .child(setting_row(
-                        "Desktop notifications",
-                        "Show notifications when controllers connect, disconnect, or run low",
+                        "桌面通知",
+                        "手柄连接、断开或电量不足时显示通知",
                         toggle_switch("set-notif-all-sw", notif_on).on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.config.notifications_enabled =
@@ -7423,8 +7423,8 @@ impl DsMasterView {
                         )),
                     ))
                     .child(setting_row(
-                        "Custom popup notifications",
-                        "Use the modern controller overlay popup instead of default Windows notifications",
+                        "自定义弹窗通知",
+                        "使用现代手柄浮层弹窗替代 Windows 默认通知",
                         toggle_switch("set-notif-custom-sw", notif_on && custom_popup_on).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.config.custom_popup_notifications =
@@ -7443,8 +7443,8 @@ impl DsMasterView {
                             .gap_1()
                             .child(
                                 setting_row(
-                                    "Custom popup sound effect",
-                                    "Play the custom chime when the controller popup appears",
+                                    "自定义弹窗音效",
+                                    "手柄弹窗出现时播放自定义提示音",
                                     toggle_switch("set-notif-sound-sw", popup_sound_active)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.config.popup_sound_enabled =
@@ -7482,13 +7482,13 @@ impl DsMasterView {
                                     .text_sm()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(color(TEXT))
-                                    .child("Custom popup controller artwork"),
+                                    .child("自定义弹窗手柄外观"),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(color(TEXT_MUTED))
-                                    .child("Auto detects DualSense vs Edge; pick White/Black or override manually"),
+                                    .child("自动识别 DualSense 或 Edge；可选择白色/黑色，也可手动指定"),
                             )
                             .child(appearance_pills),
                     )
@@ -7510,7 +7510,7 @@ impl DsMasterView {
                                             .text_sm()
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(color(TEXT))
-                                            .child("Custom popup size"),
+                                            .child("自定义弹窗尺寸"),
                                     )
                                     .child(
                                         div()
@@ -7527,8 +7527,8 @@ impl DsMasterView {
                             .border_t_1()
                             .border_color(color(BORDER))
                             .child(setting_row(
-                                "Connect & disconnect alerts",
-                                "Notify when a DualSense connects or disconnects",
+                                "连接与断开提醒",
+                                "DualSense 连接或断开时通知",
                                 toggle_switch("set-notif-conn-sw", notif_on && notif_conn_on)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.config.notify_connect_disconnect =
@@ -7541,8 +7541,8 @@ impl DsMasterView {
                             )),
                     )
                     .child(setting_row(
-                        "Low battery alerts",
-                        "Warn when battery drops to your low-battery threshold",
+                        "低电量提醒",
+                        "电量降至低电量阈值时提醒",
                         toggle_switch("set-notif-low-sw", notif_on && notif_low_on).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.config.notify_low_battery = !this.config.notify_low_battery;
@@ -7569,12 +7569,12 @@ impl DsMasterView {
             .unwrap_or_default();
 
         let dsu_status_text = if !dsu_on {
-            "Off".to_owned()
+            "关闭".to_owned()
         } else if let Some(err) = dsu_status.last_error.as_ref() {
             err.clone()
         } else if dsu_status.running {
             format!(
-                "Listening 127.0.0.1:{} · {} client{}",
+                "监听 127.0.0.1:{} · {} 个客户端{}",
                 dsu_status.port,
                 dsu_status.subscriber_count,
                 if dsu_status.subscriber_count == 1 {
@@ -7584,28 +7584,28 @@ impl DsMasterView {
                 }
             )
         } else {
-            format!("Starting on :{}", self.config.dsu_port)
+            format!("正在启动 :{}", self.config.dsu_port)
         };
 
         let dsx_status_text = if !dsx_on {
-            "Off".to_owned()
+            "关闭".to_owned()
         } else if let Some(err) = dsx_status.last_error.as_ref() {
             err.clone()
         } else if dsx_status.running {
             let state_label = if dsx_status.override_active {
-                "Mod override active"
+                "Mod 覆盖已生效"
             } else {
-                "Waiting for mods"
+                "等待 Mod"
             };
             format!(
-                "Listening 127.0.0.1:{} · {state_label} ({} pkts)",
+                "监听 127.0.0.1:{} · {state_label}（{} 包）",
                 dsx_status.port, dsx_status.packets_received
             )
         } else {
-            format!("Starting on :{}", self.config.dsx_udp_port)
+            format!("正在启动 :{}", self.config.dsx_udp_port)
         };
 
-        let mut integrations_card = section_card("Integrations (CemuHook & DSX Mods)")
+        let mut integrations_card = section_card("集成（CemuHook 与 DSX Mod）")
             .flex_1()
             .child(
                 div()
@@ -7613,8 +7613,8 @@ impl DsMasterView {
                     .flex_col()
                     .gap_2()
                     .child(setting_row(
-                        "CemuHook / DSU server",
-                        "Stream calibrated gyro, accel & touchpad to emulators (Cemu, Dolphin, Ryujinx, RPCS3)",
+                        "CemuHook / DSU 服务器",
+                        "将校准后的陀螺仪、加速度与触摸板数据串流到模拟器（Cemu、Dolphin、Ryujinx、RPCS3）",
                         toggle_switch("set-dsu-sw", dsu_on).on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.config.dsu_enabled = !this.config.dsu_enabled;
@@ -7633,8 +7633,8 @@ impl DsMasterView {
                             .border_t_1()
                             .border_color(color(BORDER))
                             .child(setting_row(
-                                "DSX UDP mod server",
-                                "Listen on DSX's UDP port (6969) so game mods can drive adaptive triggers & LEDs",
+                                "DSX UDP Mod 服务器",
+                                "监听 DSX 的 UDP 端口（6969），让游戏 Mod 驱动自适应扳机与指示灯",
                                 toggle_switch("set-dsx-udp-sw", dsx_on).on_click(cx.listener(
                                     |this, _, _, cx| {
                                         this.config.dsx_udp_enabled = !this.config.dsx_udp_enabled;
@@ -7661,13 +7661,13 @@ impl DsMasterView {
                     .items_center()
                     .justify_end()
                     .child(
-                        subtle_button("set-dsx-reset", "Reset mod override").on_click(
+                        subtle_button("set-dsx-reset", "重置 Mod 覆盖").on_click(
                             cx.listener(|this, _, _, cx| {
                                 if let Some(engine) = &this.engine {
                                     engine.clear_dsx_override();
                                 }
                                 this.set_status_notice(
-                                    "Cleared DSX mod override",
+                                    "已清除 DSX Mod 覆盖",
                                     Some(NOTICE_TTL),
                                 );
                                 cx.notify();
@@ -7691,14 +7691,14 @@ impl DsMasterView {
                             .text_size(px(22.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(color(TEXT))
-                            .child("Settings"),
+                            .child("设置"),
                     )
                     .child(
                         div()
                             .text_sm()
                             .text_color(color(TEXT_MUTED))
                             .child(
-                                "Application startup, notifications, integrations, system drivers, and local configuration",
+                                "应用启动、通知、集成、系统驱动与本地配置",
                             ),
                     ),
             )
@@ -8032,19 +8032,19 @@ mod tests {
     fn connected_notification_body_includes_battery_status() {
         assert_eq!(
             format_connected_notification_body(Transport::Bluetooth, 85, BatteryStatus::Discharging),
-            "Bluetooth · Battery 85%"
+            "Bluetooth · 电量 85%"
         );
         assert_eq!(
             format_connected_notification_body(Transport::Usb, 65, BatteryStatus::Charging),
-            "USB · Battery 65% (Charging)"
+            "USB · 电量 65%（充电中）"
         );
         assert_eq!(
             format_connected_notification_body(Transport::Usb, 100, BatteryStatus::Full),
-            "USB · Battery 100% (Full)"
+            "USB · 电量 100%（已充满）"
         );
         assert_eq!(
             format_connected_notification_body(Transport::Bluetooth, 0, BatteryStatus::TempOrVoltageError),
-            "Bluetooth · Battery error"
+            "Bluetooth · 电量异常"
         );
         assert_eq!(
             format_connected_notification_body(Transport::Bluetooth, 0, BatteryStatus::Unknown),

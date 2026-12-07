@@ -45,9 +45,9 @@ use crate::protocol::Transport;
 
 #[derive(Debug, Error)]
 pub enum EngineError {
-    #[error("HID error: {0}")]
+    #[error("HID 错误：{0}")]
     Hid(#[from] crate::hid::HidError),
-    #[error("I/O error: {0}")]
+    #[error("I/O 错误：{0}")]
     Io(#[from] std::io::Error),
 }
 

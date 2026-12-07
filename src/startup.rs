@@ -65,7 +65,7 @@ pub fn set_run_at_startup(enabled: bool) -> Result<(), String> {
         )
     };
     if open_status != ERROR_SUCCESS {
-        return Err(format!("RegOpenKeyExW failed with error {}", open_status.0));
+        return Err(format!("RegOpenKeyExW 调用失败，错误码 {}", open_status.0));
     }
 
     let result = if enabled {
@@ -82,7 +82,7 @@ pub fn set_run_at_startup(enabled: bool) -> Result<(), String> {
                 if err == ERROR_SUCCESS {
                     Ok(())
                 } else {
-                    Err(format!("RegSetValueExW failed with error {}", err.0))
+                    Err(format!("RegSetValueExW 调用失败，错误码 {}", err.0))
                 }
             }
             Err(e) => Err(e.to_string()),
@@ -92,7 +92,7 @@ pub fn set_run_at_startup(enabled: bool) -> Result<(), String> {
         if err == ERROR_SUCCESS || err == ERROR_FILE_NOT_FOUND {
             Ok(())
         } else {
-            Err(format!("RegDeleteValueW failed with error {}", err.0))
+            Err(format!("RegDeleteValueW 调用失败，错误码 {}", err.0))
         }
     };
 

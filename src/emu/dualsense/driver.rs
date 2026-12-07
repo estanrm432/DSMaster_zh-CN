@@ -103,7 +103,7 @@ fn is_unsupported_receive_mode_error(combined_output: &str) -> bool {
 /// and returns the assigned `usbip-win2` VHCI port number.
 pub fn attach_local(port: u16, bus_id: &str) -> Result<u32, String> {
     let exe = find_usbip_exe().ok_or_else(|| {
-        "usbip.exe not found; install vadimgrn/usbip-win2 to enable Virtual DualSense".to_string()
+        "未找到 usbip.exe；请安装 vadimgrn/usbip-win2 以启用虚拟 DualSense".to_string()
     })?;
 
     let run_attach = |low_latency: bool| -> Result<(std::process::Output, String), String> {
@@ -121,7 +121,7 @@ pub fn attach_local(port: u16, bus_id: &str) -> Result<u32, String> {
 
         let output = cmd
             .output()
-            .map_err(|e| format!("failed to execute {}: {e}", exe.display()))?;
+            .map_err(|e| format!("无法执行 {}：{e}", exe.display()))?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         let combined = format!("{stdout}\n{stderr}");
@@ -139,7 +139,7 @@ pub fn attach_local(port: u16, bus_id: &str) -> Result<u32, String> {
 
     if !output.status.success() {
         return Err(format!(
-            "usbip attach failed (exit {:?}): {}",
+            "usbip 挂载失败（退出码 {:?}）：{}",
             output.status.code(),
             combined.trim()
         ));
@@ -155,7 +155,7 @@ pub fn attach_local(port: u16, bus_id: &str) -> Result<u32, String> {
         .creation_flags(CREATE_NO_WINDOW)
         .arg("port")
         .output()
-        .map_err(|e| format!("failed to execute {} port: {e}", exe.display()))?;
+        .map_err(|e| format!("无法执行 {} port：{e}", exe.display()))?;
 
     let port_stdout = String::from_utf8_lossy(&port_out.stdout);
     if let Some(vhci_port) = parse_port_list_for_bus(&port_stdout, bus_id) {
@@ -167,7 +167,7 @@ pub fn attach_local(port: u16, bus_id: &str) -> Result<u32, String> {
     }
 
     Err(format!(
-        "usbip attach succeeded but VHCI port number could not be parsed (attach: {}, port: {})",
+        "usbip 挂载成功，但无法解析 VHCI 端口号（attach: {}，port: {}）",
         combined.trim(),
         port_stdout.trim()
     ))
@@ -175,7 +175,7 @@ pub fn attach_local(port: u16, bus_id: &str) -> Result<u32, String> {
 
 /// Detaches a previously attached `usbip-win2` VHCI port via `usbip.exe detach -p <vhci_port>`.
 pub fn detach_port(vhci_port: u32) -> Result<(), String> {
-    let exe = find_usbip_exe().ok_or_else(|| "usbip.exe not found during detach".to_string())?;
+    let exe = find_usbip_exe().ok_or_else(|| "卸载时未找到 usbip.exe".to_string())?;
 
     let output = Command::new(&exe)
         .creation_flags(CREATE_NO_WINDOW)
@@ -183,7 +183,7 @@ pub fn detach_port(vhci_port: u32) -> Result<(), String> {
         .arg("-p")
         .arg(vhci_port.to_string())
         .output()
-        .map_err(|e| format!("failed to execute {} detach: {e}", exe.display()))?;
+        .map_err(|e| format!("无法执行 {} detach：{e}", exe.display()))?;
 
     if output.status.success() {
         debug!(vhci_port, "usbip-win2 detached virtual DualSense port");
@@ -192,7 +192,7 @@ pub fn detach_port(vhci_port: u32) -> Result<(), String> {
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         let msg = format!(
-            "usbip detach -p {vhci_port} failed (exit {:?}): {} {}",
+            "usbip detach -p {vhci_port} 失败（退出码 {:?}）：{} {}",
             output.status.code(),
             stdout.trim(),
             stderr.trim()

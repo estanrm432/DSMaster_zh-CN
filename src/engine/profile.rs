@@ -38,12 +38,12 @@ impl LightbarMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Static => "Static",
-            Self::Breathing => "Breathing",
-            Self::Rainbow => "Rainbow",
-            Self::BatteryIndicator => "Battery",
-            Self::TriggerReactive => "Trigger",
-            Self::RumbleReactive => "Rumble",
+            Self::Static => "常亮",
+            Self::Breathing => "呼吸",
+            Self::Rainbow => "彩虹",
+            Self::BatteryIndicator => "电量",
+            Self::TriggerReactive => "扳机",
+            Self::RumbleReactive => "震动",
         }
     }
 
@@ -70,10 +70,10 @@ impl MicMuteLedOverride {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Native => "Native",
-            Self::Off => "Off",
-            Self::Solid => "Solid",
-            Self::Pulse => "Pulse",
+            Self::Native => "原生",
+            Self::Off => "关闭",
+            Self::Solid => "常亮",
+            Self::Pulse => "脉冲",
         }
     }
 
@@ -112,13 +112,13 @@ impl CustomTriggerMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Feedback => "Feedback",
-            Self::Weapon => "Weapon",
-            Self::Bow => "Bow",
-            Self::Slope => "Slope",
-            Self::Vibration => "Vibration",
-            Self::Machine => "Machine",
-            Self::Galloping => "Galloping",
+            Self::Feedback => "反馈",
+            Self::Weapon => "武器",
+            Self::Bow => "弓",
+            Self::Slope => "斜坡",
+            Self::Vibration => "振动",
+            Self::Machine => "机械",
+            Self::Galloping => "疾驰",
         }
     }
 }
@@ -227,16 +227,16 @@ impl TriggerPreset {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Off => "Off",
-            Self::Soft => "Soft",
-            Self::Rigid => "Rigid",
-            Self::Weapon => "Weapon",
-            Self::Bow => "Bow",
-            Self::Slope => "Slope",
-            Self::Pulse => "Pulse",
-            Self::Machine => "Machine",
-            Self::Galloping => "Galloping",
-            Self::Custom => "Custom",
+            Self::Off => "关闭",
+            Self::Soft => "轻柔",
+            Self::Rigid => "坚硬",
+            Self::Weapon => "武器",
+            Self::Bow => "弓",
+            Self::Slope => "斜坡",
+            Self::Pulse => "脉冲",
+            Self::Machine => "机械",
+            Self::Galloping => "疾驰",
+            Self::Custom => "自定义",
         }
     }
 
@@ -312,10 +312,10 @@ impl ResponseCurve {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Linear => "Linear",
-            Self::Quadratic => "Quadratic",
-            Self::Cubic => "Cubic",
-            Self::Aggressive => "Aggressive",
+            Self::Linear => "线性",
+            Self::Quadratic => "二次",
+            Self::Cubic => "三次",
+            Self::Aggressive => "激进",
         }
     }
 
@@ -344,9 +344,9 @@ impl DeadzoneShape {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Radial => "Radial",
-            Self::Axial => "Axial",
-            Self::Passthrough => "Passthrough",
+            Self::Radial => "径向",
+            Self::Axial => "轴向",
+            Self::Passthrough => "直通",
         }
     }
 }
@@ -506,7 +506,7 @@ impl ButtonAction {
 
     pub fn format_label(&self) -> String {
         match *self {
-            Self::None => "None".to_owned(),
+            Self::None => "无".to_owned(),
             Self::Key {
                 vk,
                 modifiers,
@@ -514,7 +514,7 @@ impl ButtonAction {
             } => {
                 let combo = format_key_combo(vk, modifiers);
                 if hold {
-                    format!("{combo} (Hold)")
+                    format!("{combo}（长按）")
                 } else {
                     combo
                 }
@@ -523,11 +523,11 @@ impl ButtonAction {
             Self::Macro { steps, len } => {
                 let n = (len as usize).min(MAX_MACRO_STEPS);
                 if n == 0 {
-                    "Macro (empty)".to_owned()
+                    "宏（空）".to_owned()
                 } else if n == 1 {
-                    format!("Macro: {}", format_key_combo(steps[0].vk, steps[0].modifiers))
+                    format!("宏：{}", format_key_combo(steps[0].vk, steps[0].modifiers))
                 } else {
-                    format!("Macro ({n} steps)")
+                    format!("宏（{n} 步）")
                 }
             }
         }
@@ -841,29 +841,29 @@ impl RemappableButton {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::None => "Off",
-            Self::Cross => "Cross",
-            Self::Circle => "Circle",
-            Self::Square => "Square",
-            Self::Triangle => "Triangle",
+            Self::None => "关闭",
+            Self::Cross => "叉",
+            Self::Circle => "圆圈",
+            Self::Square => "方块",
+            Self::Triangle => "三角",
             Self::L1 => "L1",
             Self::R1 => "R1",
             Self::L2 => "L2",
             Self::R2 => "R2",
             Self::L3 => "L3",
             Self::R3 => "R3",
-            Self::Options => "Options",
-            Self::Create => "Create",
-            Self::Touchpad => "Touchpad",
-            Self::MicMute => "Mic Mute",
-            Self::DpadUp => "D-Up",
-            Self::DpadDown => "D-Down",
-            Self::DpadLeft => "D-Left",
-            Self::DpadRight => "D-Right",
-            Self::EdgeFn1 => "Fn L",
-            Self::EdgeFn2 => "Fn R",
-            Self::EdgePaddleL => "Paddle L",
-            Self::EdgePaddleR => "Paddle R",
+            Self::Options => "选项",
+            Self::Create => "创建",
+            Self::Touchpad => "触摸板",
+            Self::MicMute => "麦克风静音",
+            Self::DpadUp => "十字键上",
+            Self::DpadDown => "十字键下",
+            Self::DpadLeft => "十字键左",
+            Self::DpadRight => "十字键右",
+            Self::EdgeFn1 => "左 Fn",
+            Self::EdgeFn2 => "右 Fn",
+            Self::EdgePaddleL => "左拨片",
+            Self::EdgePaddleR => "右拨片",
         }
     }
 }
@@ -1045,13 +1045,13 @@ impl GyroAimMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Off => "Off",
-            Self::HoldL2 => "Hold L2",
-            Self::HoldL1 => "Hold L1",
-            Self::HoldR2 => "Hold R2",
-            Self::HoldR1 => "Hold R1",
-            Self::TouchpadTouch => "Touchpad",
-            Self::AlwaysOn => "Always On",
+            Self::Off => "关闭",
+            Self::HoldL2 => "按住 L2",
+            Self::HoldL1 => "按住 L1",
+            Self::HoldR2 => "按住 R2",
+            Self::HoldR1 => "按住 R1",
+            Self::TouchpadTouch => "触摸板",
+            Self::AlwaysOn => "始终开启",
         }
     }
 }
@@ -1068,8 +1068,8 @@ impl GyroOutputMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Mouse => "Mouse",
-            Self::RightStick => "Right Stick",
+            Self::Mouse => "鼠标",
+            Self::RightStick => "右摇杆",
         }
     }
 }
