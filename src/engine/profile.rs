@@ -116,8 +116,8 @@ impl CustomTriggerMode {
             Self::Weapon => "武器",
             Self::Bow => "弓",
             Self::Slope => "斜坡",
-            Self::Vibration => "振动",
-            Self::Machine => "机械",
+            Self::Vibration => "震动",
+            Self::Machine => "机枪",
             Self::Galloping => "疾驰",
         }
     }
@@ -234,7 +234,7 @@ impl TriggerPreset {
             Self::Bow => "弓",
             Self::Slope => "斜坡",
             Self::Pulse => "脉冲",
-            Self::Machine => "机械",
+            Self::Machine => "机枪",
             Self::Galloping => "疾驰",
             Self::Custom => "自定义",
         }

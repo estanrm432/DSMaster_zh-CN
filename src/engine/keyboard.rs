@@ -356,7 +356,7 @@ mod tests {
                 hold: true
             }
             .format_label(),
-            "Ctrl+Shift+M (Hold)"
+            "Ctrl+Shift+M（长按）"
         );
     }
 
