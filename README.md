@@ -9,6 +9,8 @@
 
 ![DSMaster Overview](assets/screenshot.jpg)
 
+> 简体中文说明：[README.zh-CN.md](README.zh-CN.md)
+
 ## Features
 
 - **USB & Bluetooth DualSense / DualSense Edge:** Plug-and-play support over USB or Bluetooth with live input monitoring, battery level, and hardware/firmware diagnostics.
